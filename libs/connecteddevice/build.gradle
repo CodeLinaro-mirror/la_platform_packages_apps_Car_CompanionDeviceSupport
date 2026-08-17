@@ -92,7 +92,7 @@ dependencies {
     implementation 'com.google.code.gson:gson:2.8.6'
     implementation "com.google.dagger:dagger:$dagger_version"
     implementation 'com.google.guava:guava:30.0-android'
-    implementation 'com.google.protobuf:protobuf-java:3.17.2'
+    implementation 'com.google.protobuf:protobuf-java:3.21.7'
     implementation 'com.googlecode.libphonenumber:libphonenumber:8.12.12'
     implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:$kotlin_version"
     implementation files('libs/android.car-system-stubs.jar')

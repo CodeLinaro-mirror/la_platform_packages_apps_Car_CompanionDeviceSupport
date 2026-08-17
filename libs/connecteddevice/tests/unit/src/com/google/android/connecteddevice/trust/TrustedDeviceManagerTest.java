@@ -46,6 +46,8 @@ import com.google.companionprotos.trusteddevice.TrustedDeviceMessageProto.Truste
 import com.google.companionprotos.trusteddevice.TrustedDeviceMessageProto.TrustedDeviceMessage.MessageType;
 import com.google.companionprotos.trusteddevice.TrustedDeviceMessageProto.TrustedDeviceState;
 import com.google.protobuf.ByteString;
+import com.google.protobuf.ExtensionRegistryLite;
+import com.google.protobuf.InvalidProtocolBufferException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -97,6 +99,7 @@ public final class TrustedDeviceManagerTest {
   private final Connector fakeConnector = spy(new FakeConnector());
 
   @Captor private ArgumentCaptor<List<TrustedDevice>> trustedDeviceListCaptor;
+  @Captor private ArgumentCaptor<byte[]> messageCaptor;
 
   @Mock private ITrustedDeviceEnrollmentCallback enrollmentCallback;
   @Mock private ITrustedDeviceCallback trustedDeviceCallback;
@@ -148,6 +151,18 @@ public final class TrustedDeviceManagerTest {
   @After
   public void tearDown() {
     database.close();
+  }
+
+  @Test
+  public void testInitiateEnrollment() throws InvalidProtocolBufferException {
+    manager.initiateEnrollment(DEFAULT_DEVICE_ID);
+
+    verify(feature).sendMessageSecurely(eq(DEFAULT_DEVICE_ID), messageCaptor.capture());
+    TrustedDeviceMessage initiateMessage =
+        TrustedDeviceMessage.parseFrom(
+            messageCaptor.getValue(), ExtensionRegistryLite.getEmptyRegistry());
+    assertThat(initiateMessage.getType()).isEqualTo(MessageType.START_ENROLLMENT);
+    assertThat(manager.initiatedOnDevice).isTrue();
   }
 
   @Test
@@ -232,7 +247,8 @@ public final class TrustedDeviceManagerTest {
     // First, the phone will send an escrow token to start the enrollment.
     manager.featureCallback.onMessageReceived(
         SECURE_CONNECTED_DEVICE, createTokenMessage(FAKE_TOKEN_1));
-    verify(notificationCallback).onTrustedDeviceEnrollmentNotificationRequest();
+    verify(notificationCallback)
+        .onTrustedDeviceEnrollmentNotificationRequest(/* initiatedOnDevice= */ false);
     trustAgentDelegate = null;
 
     // The user confirms enrollment through UI on the secure car.
@@ -282,7 +298,8 @@ public final class TrustedDeviceManagerTest {
     // First, the phone will send an escrow token to start the enrollment.
     manager.featureCallback.onMessageReceived(
         SECURE_CONNECTED_DEVICE, createTokenMessage(FAKE_TOKEN_1));
-    verify(notificationCallback).onTrustedDeviceEnrollmentNotificationRequest();
+    verify(notificationCallback)
+        .onTrustedDeviceEnrollmentNotificationRequest(/* initiatedOnDevice= */ false);
 
     // The user confirms enrollment through UI on the secure car.
     manager.processEnrollment(/* isDeviceSecure= */ true);
@@ -374,6 +391,15 @@ public final class TrustedDeviceManagerTest {
     TrustedDeviceTokenEntity entity =
         database.trustedDeviceDao().getTrustedDeviceHashedToken(DEFAULT_DEVICE_ID);
     assertThat(entity).isNotNull();
+  }
+
+  @Test
+  public void abortEnrollment_initiateDeviceReset() throws RemoteException {
+    manager.initiateEnrollment(DEFAULT_DEVICE_ID);
+
+    manager.abortEnrollment();
+
+    assertThat(manager.initiatedOnDevice).isFalse();
   }
 
   @Test
@@ -954,7 +980,8 @@ public final class TrustedDeviceManagerTest {
     // First, the phone will send an escrow token to start the enrollment.
     manager.featureCallback.onMessageReceived(
         SECURE_CONNECTED_DEVICE, createTokenMessage(FAKE_TOKEN_1));
-    verify(notificationCallback).onTrustedDeviceEnrollmentNotificationRequest();
+    verify(notificationCallback)
+        .onTrustedDeviceEnrollmentNotificationRequest(/* initiatedOnDevice= */ false);
 
     // The user confirms enrollment through UI on the secure car.
     manager.processEnrollment(/* isDeviceSecure= */ true);
@@ -996,7 +1023,8 @@ public final class TrustedDeviceManagerTest {
     // First, the phone will send an escrow token to start the enrollment.
     manager.featureCallback.onMessageReceived(
         SECURE_CONNECTED_DEVICE, createTokenMessage(FAKE_TOKEN_1));
-    verify(notificationCallback).onTrustedDeviceEnrollmentNotificationRequest();
+    verify(notificationCallback)
+        .onTrustedDeviceEnrollmentNotificationRequest(/* initiatedOnDevice= */ false);
 
     // The user confirms enrollment through UI on the insecure car.
     manager.processEnrollment(/* isDeviceSecure= */ false);

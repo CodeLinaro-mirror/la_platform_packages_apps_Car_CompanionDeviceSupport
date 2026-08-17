@@ -37,6 +37,7 @@ import androidx.lifecycle.ViewModelProvider;
 import com.google.android.connecteddevice.model.StartAssociationResponse;
 import com.google.android.connecteddevice.model.TransportProtocols;
 import com.google.android.connecteddevice.ui.AssociatedDeviceViewModel;
+import com.google.android.connecteddevice.ui.AssociatedDeviceViewModel.AssociationState;
 import com.google.android.connecteddevice.ui.AssociatedDeviceViewModelFactory;
 import com.google.android.connecteddevice.ui.CompanionUriBuilder;
 import com.google.android.connecteddevice.ui.QrCodeGenerator;
@@ -110,13 +111,19 @@ public class CompanionQrCodeLandingFragment extends Fragment {
         .observe(/* owner= */ this, carName -> setCarName(connectToCarTextView, carName));
     model.getAssociationResponse().observe(/* owner= */ this, this::processAssociationResponse);
     AssociationBaseActivity activity = (AssociationBaseActivity) requireActivity();
+
     if (isStartedForSetupProfile) {
-      // Directly start advertisement in SUW setup profile association flow.
-      activity.startAssociation();
-      return;
+      AssociationState state = model.getAssociationState().getValue();
+      logd(TAG, "SUW flow - current association state is " + state);
+      if (state != AssociationState.STARTING && state != AssociationState.STARTED) {
+        // Automatically start advertisement in SUW setup profile association flow.
+        activity.startAssociation();
+      }
+    } else {
+      // The button only exists in non-SUW flow layout.
+      view.findViewById(R.id.add_associated_device_button)
+          .setOnClickListener(l -> activity.startAssociation());
     }
-    view.findViewById(R.id.add_associated_device_button)
-        .setOnClickListener(l -> activity.startAssociation());
   }
 
   private void setCarName(TextView textView, String carName) {

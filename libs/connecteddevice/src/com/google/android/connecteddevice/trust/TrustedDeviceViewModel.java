@@ -21,6 +21,7 @@ import static com.google.android.connecteddevice.trust.TrustedDeviceConstants.TR
 import static com.google.android.connecteddevice.util.SafeLog.logd;
 import static com.google.android.connecteddevice.util.SafeLog.loge;
 
+import android.app.ActivityManager;
 import android.app.Application;
 import android.app.KeyguardManager;
 import android.content.ComponentName;
@@ -29,11 +30,15 @@ import android.content.ServiceConnection;
 import android.os.IBinder;
 import android.os.RemoteException;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
+import com.google.android.connecteddevice.api.CompanionConnector;
+import com.google.android.connecteddevice.api.Connector;
 import com.google.android.connecteddevice.api.IDeviceAssociationCallback;
+import com.google.android.connecteddevice.api.IOnAssociatedDevicesRetrievedListener;
 import com.google.android.connecteddevice.model.AssociatedDevice;
 import com.google.android.connecteddevice.model.ConnectedDevice;
 import com.google.android.connecteddevice.trust.api.IOnTrustedDevicesRetrievedListener;
@@ -47,19 +52,58 @@ import java.util.List;
 public class TrustedDeviceViewModel extends AndroidViewModel {
   private static final String TAG = "TrustedDeviceViewModel";
 
+  /** State of device association. */
+  public static class AssociationState {
+    /** Types of association state. */
+    public enum Type {
+      /** No associated device found. */
+      NOT_ASSOCIATED,
+      /** Associated device found. */
+      ASSOCIATED
+    }
+
+    private final Type type;
+    @Nullable private final AssociatedDevice device;
+
+    /**
+     * Creates a new AssociationState.
+     *
+     * @param type The type of association state.
+     * @param device The associated device, or {@code null} if not associated.
+     */
+    public AssociationState(Type type, @Nullable AssociatedDevice device) {
+      this.type = type;
+      this.device = device;
+    }
+
+    /** Returns the type of association state. */
+    public Type getType() {
+      return type;
+    }
+
+    /** Returns the associated device, or {@code null} if not associated. */
+    @Nullable
+    public AssociatedDevice getDevice() {
+      return device;
+    }
+  }
+
   /** State of trusted device enrollment. */
   public enum EnrollmentState {
+    /** No enrollment in progress. */
     NONE,
+    /** Waiting for the user to set up a lock screen password. */
     WAITING_FOR_PASSWORD_SETUP,
+    /** Enrollment is in progress. */
     IN_PROGRESS,
+    /** Waiting for the user to verify their credential. */
     CREDENTIAL_PENDING,
+    /** Enrollment has finished successfully. */
     FINISHED
   }
 
   private final MutableLiveData<List<TrustedDevice>> trustedDevices = new MutableLiveData<>();
-  private final MutableLiveData<AssociatedDevice> associatedDevice = new MutableLiveData<>(null);
-  private final MutableLiveData<TrustedDevice> deviceDisabled = new MutableLiveData<>(null);
-  private final MutableLiveData<TrustedDevice> deviceEnabled = new MutableLiveData<>(null);
+  private final MutableLiveData<AssociationState> associationState = new MutableLiveData<>();
   private final MutableLiveData<Integer> enrollmentError = new MutableLiveData<>(null);
   private final MutableLiveData<EnrollmentState> enrollmentState =
       new MutableLiveData<>(EnrollmentState.NONE);
@@ -67,20 +111,40 @@ public class TrustedDeviceViewModel extends AndroidViewModel {
       new MutableLiveData<>(false);
 
   private ITrustedDeviceManager trustedDeviceManager;
+  private final Connector connector;
 
+  /**
+   * Creates a new TrustedDeviceViewModel.
+   *
+   * @param application The application context.
+   */
   public TrustedDeviceViewModel(@NonNull Application application) {
     super(application);
     Intent intent = new Intent(application, TrustedDeviceManagerService.class);
     getApplication().bindService(intent, serviceConnection, /* flags= */ 0);
+    this.connector =
+        new CompanionConnector(
+            application, /* isForegroundProcess= */ true, /* userType= */ Connector.USER_TYPE_ALL);
   }
 
+  /**
+   * Creates a new TrustedDeviceViewModel for testing.
+   *
+   * @param application The application context.
+   * @param trustedDeviceManager The mocked TrustedDeviceManager.
+   * @param connector The mocked Connector.
+   */
   @VisibleForTesting
   TrustedDeviceViewModel(
-      @NonNull Application application, @NonNull ITrustedDeviceManager trustedDeviceManager) {
+      @NonNull Application application,
+      @NonNull ITrustedDeviceManager trustedDeviceManager,
+      @NonNull Connector connector) {
     super(application);
     this.trustedDeviceManager = trustedDeviceManager;
+    this.connector = connector;
     registerCallbacks();
     updateTrustedDevicesFromServer();
+    updateAssociatedDeviceFromServer();
   }
 
   private void updateTrustedDevicesFromServer() {
@@ -103,94 +167,107 @@ public class TrustedDeviceViewModel extends AndroidViewModel {
     }
   }
 
+  private void updateAssociatedDeviceFromServer() {
+    connector.setCallback(
+        new Connector.Callback() {
+          @Override
+          public void onConnected() {
+            logd(TAG, "Connected to CompanionConnector.");
+            connector.retrieveAssociatedDevices(
+                new IOnAssociatedDevicesRetrievedListener.Stub() {
+                  @Override
+                  public void onAssociatedDevicesRetrieved(List<AssociatedDevice> devices) {
+                    if (devices == null || devices.isEmpty()) {
+                      logd(TAG, "No associated devices found.");
+                      setAssociatedDevice(null);
+                    } else {
+                      AssociatedDevice matchedDevice = null;
+                      for (AssociatedDevice device : devices) {
+                        if (isDeviceForCurrentUser(device)) {
+                          // There can only be one device per user so it's safe to take the first.
+                          matchedDevice = device;
+                          break;
+                        }
+                      }
+                      if (matchedDevice == null) {
+                        logd(TAG, "No associated devices found for current user.");
+                        setAssociatedDevice(null);
+                      } else {
+                        logd(TAG, "Setting associated device: " + matchedDevice.getName());
+                        setAssociatedDevice(matchedDevice);
+                      }
+                    }
+                  }
+                });
+          }
+
+          @Override
+          public void onAssociatedDeviceAdded(AssociatedDevice device) {
+            logd(TAG, "onAssociatedDeviceAdded: " + device.getName());
+            if (isDeviceForCurrentUser(device)) {
+              logd(TAG, "Setting associated device: " + device.getName());
+              setAssociatedDevice(device);
+            }
+          }
+
+          @Override
+          public void onFailedToConnect() {
+            loge(TAG, "Failed to connect to CompanionConnector.");
+          }
+        });
+    connector.connect();
+  }
+
+  private boolean isDeviceForCurrentUser(AssociatedDevice device) {
+    return device != null && device.getUserId() == ActivityManager.getCurrentUser();
+  }
+
   /**
    * Set trusted devices.
    *
    * @param devices Trusted devices.
-   * @deprecated Set trusted device from outside of view model is not supported anymore.
    */
-  @Deprecated
-  public void setTrustedDevices(@NonNull List<TrustedDevice> devices) {
+  void setTrustedDevices(@NonNull List<TrustedDevice> devices) {
     trustedDevices.postValue(devices);
   }
 
   /**
-   * Set current associated device.
+   * Set current associated device state.
    *
-   * @param device Associated device.
-   * @deprecated Set associated device from outside of view model is not supported anymore.
+   * @param device Associated device, or null if not associated.
    */
-  @Deprecated
-  public void setAssociatedDevice(@NonNull AssociatedDevice device) {
-    associatedDevice.postValue(device);
+  void setAssociatedDevice(@Nullable AssociatedDevice device) {
+    if (device == null) {
+      associationState.postValue(new AssociationState(AssociationState.Type.NOT_ASSOCIATED, null));
+    } else {
+      associationState.postValue(new AssociationState(AssociationState.Type.ASSOCIATED, device));
+    }
   }
 
-  /**
-   * Set the disabled trusted device.
-   *
-   * @deprecated Set disabled trusted device from outside of view model is not supported anymore.
-   */
-  @Deprecated
-  public void setDisabledDevice(TrustedDevice device) {
-    deviceDisabled.postValue(device);
-  }
-
-  /**
-   * Set the enabled trusted device.
-   *
-   * @deprecated Set enabled trusted device from outside of view model is not supported anymore.
-   */
-  @Deprecated
-  public void setEnabledDevice(TrustedDevice device) {
-    deviceEnabled.postValue(device);
-  }
-
-  /** Get trusted device list. It will return an empty list if there's no trusted device. */
+  /** Returns the trusted device list. It will return an empty list if there's no trusted device. */
   public LiveData<List<TrustedDevice>> getTrustedDevices() {
     return trustedDevices;
   }
 
-  /** Get current associated device. */
-  public LiveData<AssociatedDevice> getAssociatedDevice() {
-    return associatedDevice;
+  /** Returns the current association state. */
+  public LiveData<AssociationState> getAssociationState() {
+    return associationState;
   }
 
-  /**
-   * Get the disabled trusted device
-   *
-   * @deprecated Ensure to use {@code getTrustedDevices} as the only source of truth to update
-   *     trusted device information.
-   */
-  @Deprecated
-  public LiveData<TrustedDevice> getDisabledDevice() {
-    return deviceDisabled;
-  }
-
-  /**
-   * Get the enabled trusted device.
-   *
-   * @deprecated Ensure to use {@code getTrustedDevices} as the only source of truth to update
-   *     trusted device information.
-   */
-  @Deprecated
-  public LiveData<TrustedDevice> getEnabledDevice() {
-    return deviceEnabled;
-  }
-
-  /** Get enrollment state. */
+  /** Returns the enrollment state. */
   public LiveData<EnrollmentState> getEnrollmentState() {
     return enrollmentState;
   }
 
   /**
-   * Get enrollment error. Enrollment error will always result in enrollment aborted and enrollment
-   * state reset. Caller only needs to do error handling in UI.
+   * Returns the enrollment error. Enrollment error will always result in enrollment aborted and
+   * enrollment state reset. Caller only needs to do error handling in UI.
    */
   public LiveData<Integer> getEnrollmentError() {
     return enrollmentError;
   }
 
-  /** Value is {@code true} if IHU has no associated device. */
+  /** Returns {@code true} if IHU has no associated device. */
   public LiveData<Boolean> isCurrentAssociatedDeviceRemoved() {
     return isCurrentAssociatedDeviceRemoved;
   }
@@ -200,7 +277,7 @@ public class TrustedDeviceViewModel extends AndroidViewModel {
     enrollmentState.postValue(EnrollmentState.NONE);
   }
 
-  /** Process trusted device enrollment. */
+  /** Processes trusted device enrollment. */
   public void processEnrollment() {
     switch (enrollmentState.getValue()) {
       case NONE:
@@ -262,7 +339,7 @@ public class TrustedDeviceViewModel extends AndroidViewModel {
   }
 
   /**
-   * Enroll the given associated device as trusted device.
+   * Enrolls the given associated device as trusted device.
    *
    * @param device The associated device to be enrolled.
    */
@@ -272,7 +349,7 @@ public class TrustedDeviceViewModel extends AndroidViewModel {
   }
 
   /**
-   * Disable the given trusted device.
+   * Disables the given trusted device.
    *
    * @param device The trusted device to disable.
    */
@@ -298,6 +375,7 @@ public class TrustedDeviceViewModel extends AndroidViewModel {
     unregisterCallbacks();
     getApplication().unbindService(serviceConnection);
     trustedDeviceManager = null;
+    connector.disconnect();
   }
 
   private void processEnrollmentInternal() {
@@ -396,6 +474,7 @@ public class TrustedDeviceViewModel extends AndroidViewModel {
           trustedDeviceManager = ITrustedDeviceManager.Stub.asInterface(service);
           registerCallbacks();
           updateTrustedDevicesFromServer();
+          updateAssociatedDeviceFromServer();
         }
 
         @Override
@@ -427,7 +506,8 @@ public class TrustedDeviceViewModel extends AndroidViewModel {
 
         @Override
         public void onAssociatedDeviceRemoved(AssociatedDevice device) {
-          AssociatedDevice currentDevice = getAssociatedDevice().getValue();
+          AssociationState currentState = associationState.getValue();
+          AssociatedDevice currentDevice = currentState != null ? currentState.getDevice() : null;
           if (device.equals(currentDevice)) {
             isCurrentAssociatedDeviceRemoved.postValue(true);
           }

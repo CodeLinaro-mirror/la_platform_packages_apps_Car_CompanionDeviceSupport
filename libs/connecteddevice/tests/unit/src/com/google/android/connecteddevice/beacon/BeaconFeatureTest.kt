@@ -37,7 +37,6 @@ import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
 import org.mockito.kotlin.spy
-import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.robolectric.Shadows
 import org.robolectric.shadow.api.Shadow
@@ -162,6 +161,6 @@ class BeaconFeatureTest {
 
   private fun Context.getBluetoothLeAdvertiser(): BluetoothLeAdvertiser {
     val bluetoothManager = this.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-    return bluetoothManager.getAdapter().getBluetoothLeAdvertiser()
+    return bluetoothManager.adapter.bluetoothLeAdvertiser!!
   }
 }

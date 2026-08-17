@@ -233,9 +233,12 @@ constructor(
   internal var featureCoordinatorListener =
     object : IFeatureCoordinatorListener.Stub() {
       override fun onFeatureCoordinatorInitialized(featureCoordinator: IFeatureCoordinator) {
+        logd("onFeatureCoordinatorInitialized callback received. Coordinator: $featureCoordinator")
         if (!isConnected) {
           this@CompanionConnector.featureCoordinator = featureCoordinator
           onServiceConnected()
+        } else {
+          logd("Already connected, ignoring callback.")
         }
       }
     }
@@ -361,6 +364,8 @@ constructor(
         it.unregisterOnLogRequestedListener(loggerId, logRequestedListener)
       } catch (e: RemoteException) {
         loge("Error while cleaning up FeatureCoordinator.", e)
+      } catch (e: SecurityException) {
+        loge("Error while cleaning up FeatureCoordinator.", e)
       }
     }
     // Only set to null if already non-null. Otherwise, this will also inadvertently null out the
@@ -374,9 +379,15 @@ constructor(
 
   private fun cleanUpFeatureCoordinatorStatusNotifier() {
     logd("Clean up feature coordinator status notifier")
-    aliveFeatureCoordinatorStatusNotifier?.unregisterFeatureCoordinatorListener(
-      featureCoordinatorListener
-    )
+    try {
+      aliveFeatureCoordinatorStatusNotifier?.unregisterFeatureCoordinatorListener(
+        featureCoordinatorListener
+      )
+    } catch (e: RemoteException) {
+      logw("Failed to unregister status listener: ${e.message}")
+    } catch (e: SecurityException) {
+      logw("Failed to unregister status listener: ${e.message}")
+    }
   }
 
   override fun binderForAction(action: String): IBinder? {
@@ -480,11 +491,10 @@ constructor(
     device: ConnectedDevice,
     queriedFeatures: List<UUID>,
   ): List<Pair<UUID, Boolean>> {
-    val payloads =
-      queriedFeatures.map {
-        logd("Batch querying support status for feature $it.")
-        ByteString.copyFrom(it.toString().toByteArray(StandardCharsets.UTF_8))
-      }
+    val payloads = queriedFeatures.map {
+      logd("Batch querying support status for feature $it.")
+      ByteString.copyFrom(it.toString().toByteArray(StandardCharsets.UTF_8))
+    }
 
     val systemQuery =
       SystemQuery.newBuilder().run {
@@ -830,6 +840,13 @@ constructor(
       }
     } catch (e: RemoteException) {
       loge("Error while initializing FeatureCoordinator.", e)
+    } catch (e: SecurityException) {
+      loge("Security error while initializing FeatureCoordinator.", e)
+      retryHandler.post {
+        callback?.onFailedToConnect()
+        unbindFromService()
+      }
+      return
     }
     callback?.onConnected()
   }
@@ -927,8 +944,17 @@ constructor(
     logd("Feature coordinator has been initiated, notifying listeners.")
     scrubDeadListeners()
     lock.withLock {
+      logd("Notifying ${registeredListeners.size} listeners. Coordinator: $aliveFeatureCoordinator")
       for (listener in registeredListeners) {
-        listener.onFeatureCoordinatorInitialized(aliveFeatureCoordinator)
+        try {
+          logd("Notifying listener: $listener")
+          listener.onFeatureCoordinatorInitialized(aliveFeatureCoordinator)
+          logd("Successfully notified listener: $listener")
+        } catch (e: RemoteException) {
+          loge("Failed to notify listener: $listener", e)
+        } catch (e: SecurityException) {
+          loge("Failed to notify listener: $listener", e)
+        }
       }
     }
   }

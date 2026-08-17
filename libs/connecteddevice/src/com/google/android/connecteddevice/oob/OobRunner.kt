@@ -20,8 +20,6 @@ import android.security.keystore.KeyProperties
 import androidx.annotation.VisibleForTesting
 import com.google.android.companionprotos.OutOfBandAssociationToken
 import com.google.android.connecteddevice.model.OobData
-import com.google.android.connecteddevice.transport.ProtocolDelegate
-import com.google.android.connecteddevice.transport.ProtocolDevice
 import com.google.android.connecteddevice.util.SafeLog.logd
 import com.google.android.connecteddevice.util.SafeLog.loge
 import com.google.protobuf.ByteString
@@ -36,18 +34,15 @@ import javax.crypto.spec.IvParameterSpec
  * Manages all OOB related actions,
  *
  * The actions taken by this runner should be ordered as below:
- * 1. [sendOobData] to the remote [ProtocolDevice], OOB data is generated at the same time.
+ * 1. [sendOobData] to the remote ProtocolDevice, OOB data is generated at the same time.
  * 2. [encryptData] and [decryptData] data after the OOB data exchange succeed. Will throw
- * [IllegalStateException] if attempting to encrypt/decrypt without first having called
- * [sendOobData].
+ *    [IllegalStateException] if attempting to encrypt/decrypt without first having called
+ *    [sendOobData].
+ *
+ * @param transportOobChannel optional channel to send OOB data.
  */
-open class OobRunner
-@JvmOverloads
-constructor(
-  private val delegate: ProtocolDelegate,
-  private val oobProtocolName: String,
-  internal val keyAlgorithm: String = KeyProperties.KEY_ALGORITHM_AES
-) {
+open class OobRunner(private val transportOobChannel: TransportOobChannel? = null) {
+
   @VisibleForTesting internal var ihuIv = ByteArray(NONCE_LENGTH_BYTES)
   @VisibleForTesting internal var mobileIv = ByteArray(NONCE_LENGTH_BYTES)
   @VisibleForTesting internal var encryptionKey: SecretKey? = null
@@ -69,21 +64,24 @@ constructor(
     logd(TAG, "Listening for OOB connection to send OOB data.")
     val keyGenerator =
       try {
-        KeyGenerator.getInstance(keyAlgorithm)
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES)
       } catch (e: NoSuchAlgorithmException) {
         loge(TAG, "Unable to get AES key generator.", e)
         throw IllegalStateException(e)
       }
     val secretKey = keyGenerator.generateKey()
+    val encodedSecretKey =
+      checkNotNull(secretKey.encoded) { "SecretKey encoded value should not be null." }
     encryptionKey = secretKey
+
     val secureRandom = SecureRandom()
     secureRandom.nextBytes(ihuIv)
     secureRandom.nextBytes(mobileIv)
-    val oobData = OobData(secretKey.encoded, ihuIv, mobileIv)
+
+    val oobData = OobData(encodedSecretKey, ihuIv, mobileIv)
     establishedOobChannels.clear()
-    val oobChannel = TransportOobChannel(delegate, oobProtocolName)
-    if (oobChannel.completeOobDataExchange(toOobProto(oobData))) {
-      establishedOobChannels.add(oobChannel)
+    if (transportOobChannel?.completeOobDataExchange(toOobProto(oobData)) == true) {
+      establishedOobChannels.add(transportOobChannel)
     }
     return oobData
   }

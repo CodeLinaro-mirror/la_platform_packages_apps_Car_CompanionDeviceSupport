@@ -438,7 +438,7 @@ class ConnectedDeviceStorageTest {
       addAssociatedDevice(ACTIVE_USER_ID, device, ByteUtils.randomBytes(16))
       val retrievedDevice = assertNotNull(connectedDeviceStorage.getAssociatedDevice(device.id))
 
-      assertThat(retrievedDevice.osVersion).isEqualTo(null)
+      assertThat(retrievedDevice.osVersion).isNull()
     }
 
   @Test
@@ -532,7 +532,7 @@ class ConnectedDeviceStorageTest {
       addAssociatedDevice(ACTIVE_USER_ID, device, ByteUtils.randomBytes(16))
       val retrievedDevice = assertNotNull(connectedDeviceStorage.getAssociatedDevice(device.id))
 
-      assertThat(retrievedDevice.companionSdkVersion).isEqualTo(null)
+      assertThat(retrievedDevice.companionSdkVersion).isNull()
     }
 
   @Test

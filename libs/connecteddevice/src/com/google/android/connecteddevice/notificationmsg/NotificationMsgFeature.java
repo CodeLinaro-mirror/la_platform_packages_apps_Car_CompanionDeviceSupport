@@ -118,7 +118,7 @@ public class NotificationMsgFeature extends RemoteFeature {
     if (!isSecureDeviceForActiveUser(device.getDeviceId())) {
       return;
     }
-    loge(TAG, device + ": received device error " + error, null);
+    loge(TAG, "received error %d from device %s", error, device);
   }
 
   @Override

@@ -127,6 +127,11 @@ public class TrustedDeviceManager extends ITrustedDeviceManager.Stub {
    */
   @VisibleForTesting protected boolean isEscrowTokenActivated;
 
+  // Whether the current enrollment was initiated on the IHU. We will always receive an escrow
+  // token from the phone side, either as initiated on the client side, or as a response to the
+  // IHU-side initiation.
+  @VisibleForTesting protected boolean initiatedOnDevice;
+
   protected boolean isCredentialVerified;
 
   /** If the enrollment is waiting for credential setup. */
@@ -162,6 +167,7 @@ public class TrustedDeviceManager extends ITrustedDeviceManager.Stub {
 
   @CallSuper
   void cleanup() {
+    initiatedOnDevice = false;
     pendingToken = null;
     pendingDevice = null;
     pendingCredentials = null;
@@ -184,7 +190,7 @@ public class TrustedDeviceManager extends ITrustedDeviceManager.Stub {
         remoteEnrollmentNotificationCallbacks,
         callback -> {
           try {
-            callback.onTrustedDeviceEnrollmentNotificationRequest();
+            callback.onTrustedDeviceEnrollmentNotificationRequest(initiatedOnDevice);
           } catch (RemoteException e) {
             loge(TAG, "Failed to notify the enrollment notification request.");
           }
@@ -389,6 +395,7 @@ public class TrustedDeviceManager extends ITrustedDeviceManager.Stub {
 
   @Override
   public void initiateEnrollment(String deviceId) {
+    initiatedOnDevice = true;
     trustedDeviceFeature.sendMessageSecurely(deviceId, createStartEnrollmentMessage());
   }
 
@@ -423,6 +430,7 @@ public class TrustedDeviceManager extends ITrustedDeviceManager.Stub {
       removeEscrowToken(pendingHandle.handle, pendingHandle.userId);
     }
     resetEnrollmentFields();
+    initiatedOnDevice = false;
   }
 
   @Override
@@ -761,7 +769,7 @@ public class TrustedDeviceManager extends ITrustedDeviceManager.Stub {
           database.addOrReplaceTrustedDeviceHashedToken(tokenEntity);
         });
 
-    resetEnrollmentFields();
+    completeEnrollment();
 
     TrustedDevice trustedDevice = new TrustedDevice(deviceId, userId, handle);
     notifyRemoteCallbackList(
@@ -773,6 +781,11 @@ public class TrustedDeviceManager extends ITrustedDeviceManager.Stub {
             loge(TAG, "Failed to notify that enrollment completed successfully.", e);
           }
         });
+  }
+
+  private void completeEnrollment() {
+    resetEnrollmentFields();
+    initiatedOnDevice = false;
   }
 
   private void processUnlockMessage(@NonNull ConnectedDevice device, @Nullable ByteString payload) {
@@ -1050,7 +1063,7 @@ public class TrustedDeviceManager extends ITrustedDeviceManager.Stub {
             loge(TAG, "Failed to notify the escrow token received event.");
           }
         });
-    abortEnrollment();
+    resetEnrollmentFields();
   }
 
   private void handleDisconnection() {

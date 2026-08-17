@@ -47,7 +47,6 @@ import java.util.Comparator;
 import java.util.List;
 
 /** Utils methods. */
-@SuppressWarnings("AndroidJdkLibsChecker")
 public class Utils {
   private static final String TAG = "CMC.Utils";
   /**

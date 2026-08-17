@@ -90,7 +90,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startAssociationDiscovery(
       TEST_DEVICE_NAME,
       testIdentifier,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
 
     argumentCaptor<BluetoothGattService>().apply {
@@ -104,7 +104,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startAssociationDiscovery(
       TEST_DEVICE_NAME,
       testIdentifier,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
 
     verify(mockBlePeripheralManager, never()).cleanup()
@@ -115,7 +115,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startAssociationDiscovery(
       TEST_DEVICE_NAME,
       testIdentifier,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
     argumentCaptor<AdvertiseCallback>().apply {
       verify(mockBlePeripheralManager).startAdvertising(any(), any(), any(), capture())
@@ -129,7 +129,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startAssociationDiscovery(
       TEST_DEVICE_NAME,
       testIdentifier,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
     argumentCaptor<AdvertiseCallback>().apply {
       verify(mockBlePeripheralManager).startAdvertising(any(), any(), any(), capture())
@@ -144,7 +144,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startAssociationDiscovery(
       TEST_DEVICE_NAME,
       testIdentifier,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
     // Discovery can be started even when there is a connection. This could be cause by a late
     // disconnect callback.
@@ -156,7 +156,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startAssociationDiscovery(
       TEST_DEVICE_NAME,
       testIdentifier,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
     argumentCaptor<AdvertiseCallback>().apply {
       verify(mockBlePeripheralManager, atLeastOnce())
@@ -167,7 +167,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startAssociationDiscovery(
       TEST_DEVICE_NAME,
       testIdentifier,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
     argumentCaptor<AdvertiseCallback>().apply {
       verify(mockBlePeripheralManager, atLeastOnce())
@@ -185,7 +185,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startAssociationDiscovery(
       TEST_DEVICE_NAME,
       testIdentifier,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
     blePeripheralProtocol.stopAssociationDiscovery()
     val advertiseCallback =
@@ -200,7 +200,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startConnectionDiscovery(
       testIdentifier,
       testChallenge,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
     argumentCaptor<AdvertiseCallback>().apply {
       verify(mockBlePeripheralManager).startAdvertising(any(), any(), any(), capture())
@@ -214,7 +214,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startConnectionDiscovery(
       testIdentifier,
       testChallenge,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
     argumentCaptor<AdvertiseCallback>().apply {
       verify(mockBlePeripheralManager).startAdvertising(any(), any(), any(), capture())
@@ -229,7 +229,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startConnectionDiscovery(
       testIdentifier,
       testChallenge,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
     // Discovery can be started even when there is a connection. This could be cause by a late
     // disconnect callback.
@@ -241,7 +241,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startConnectionDiscovery(
       testIdentifier,
       testChallenge,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
     blePeripheralProtocol.stopConnectionDiscovery(testIdentifier)
     val advertiseCallback =
@@ -257,14 +257,11 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.sendData(testProtocolId, testMessage, mockDataSendCallback)
     val writeCharacteristic =
       argumentCaptor<BluetoothGattCharacteristic>()
-        .apply {
-          verify(mockBlePeripheralManager)
-            .notifyCharacteristicChanged(eq(testBluetoothDevice), capture(), any())
-        }
+        .apply { verify(mockBlePeripheralManager).notifyCharacteristicChanged(capture(), any()) }
         .firstValue
     argumentCaptor<BlePeripheralManager.OnCharacteristicReadListener>().apply {
       verify(mockBlePeripheralManager).addOnCharacteristicReadListener(capture())
-      firstValue.onCharacteristicRead(testBluetoothDevice)
+      firstValue.onCharacteristicRead()
     }
     assertThat(writeCharacteristic.uuid).isEqualTo(testWriteCharacteristicUuid)
     assertThat(writeCharacteristic.value).isEqualTo(testMessage)
@@ -279,9 +276,9 @@ class BlePeripheralProtocolTest {
         .apply { verify(mockBlePeripheralManager).addOnCharacteristicReadListener(capture()) }
         .firstValue
     blePeripheralProtocol.sendData(testProtocolId, testMessage, mockDataSendCallback)
-    onCharacteristicReadListener.onCharacteristicRead(testBluetoothDevice)
+    onCharacteristicReadListener.onCharacteristicRead()
     blePeripheralProtocol.sendData(testProtocolId, testMessage, mockSecondDataSendCallback)
-    onCharacteristicReadListener.onCharacteristicRead(testBluetoothDevice)
+    onCharacteristicReadListener.onCharacteristicRead()
 
     verify(mockDataSendCallback).onDataSentSuccessfully()
     verify(mockSecondDataSendCallback).onDataSentSuccessfully()
@@ -291,7 +288,7 @@ class BlePeripheralProtocolTest {
   fun sendData_failedToSend_noConnectedDevice() {
     val testProtocolId = UUID.randomUUID().toString()
     blePeripheralProtocol.sendData(testProtocolId, testMessage, mockDataSendCallback)
-    verify(mockBlePeripheralManager, never()).notifyCharacteristicChanged(any(), any(), any())
+    verify(mockBlePeripheralManager, never()).notifyCharacteristicChanged(any(), any())
     verify(mockDataSendCallback).onDataFailedToSend()
   }
 
@@ -328,23 +325,10 @@ class BlePeripheralProtocolTest {
 
     argumentCaptor<BlePeripheralManager.Callback>().apply {
       verify(mockBlePeripheralManager).registerCallback(capture())
-      firstValue.onRemoteDeviceDisconnected(testBluetoothDevice)
+      firstValue.onRemoteDeviceDisconnected()
     }
 
     verify(mockDisconnectedListener).onDeviceDisconnected(eq(protocolId))
-  }
-
-  @Test
-  fun onDeviceDisconnected_unknownDevice_ignore() {
-    val protocolId = establishConnection(testBluetoothDevice)
-    blePeripheralProtocol.registerDeviceDisconnectedListener(protocolId, mockDisconnectedListener)
-
-    argumentCaptor<BlePeripheralManager.Callback>().apply {
-      verify(mockBlePeripheralManager).registerCallback(capture())
-      firstValue.onRemoteDeviceDisconnected(unknownBluetoothDevice)
-    }
-
-    verify(mockDisconnectedListener, never()).onDeviceDisconnected(any())
   }
 
   @Test
@@ -359,16 +343,16 @@ class BlePeripheralProtocolTest {
     val testMtuSize = 20
     blePeripheralProtocol.registerDeviceMaxDataSizeChangedListener(
       protocolId,
-      mockMaxDataSizeChangedListener
+      mockMaxDataSizeChangedListener,
     )
 
-    managerCallback.onRemoteDeviceDisconnected(testBluetoothDevice)
+    managerCallback.onRemoteDeviceDisconnected()
     managerCallback.onMtuSizeChanged(testMtuSize)
 
     verify(mockMaxDataSizeChangedListener, never())
       .onDeviceMaxDataSizeChanged(
         eq(protocolId),
-        eq(testMtuSize - BlePeripheralProtocol.ATT_PROTOCOL_BYTES)
+        eq(testMtuSize - BlePeripheralProtocol.ATT_PROTOCOL_BYTES),
       )
   }
 
@@ -377,7 +361,7 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startAssociationDiscovery(
       TEST_DEVICE_NAME,
       testIdentifier,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
     blePeripheralProtocol.reset()
     val advertiseCallback =
@@ -408,33 +392,15 @@ class BlePeripheralProtocolTest {
         testReadCharacteristicUuid,
         BluetoothGattCharacteristic.PROPERTY_WRITE or
           BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
-        BluetoothGattCharacteristic.PERMISSION_WRITE
+        BluetoothGattCharacteristic.PERMISSION_WRITE,
       )
     val testProtocolId = establishConnection(testBluetoothDevice)
     blePeripheralProtocol.registerDataReceivedListener(testProtocolId, mockDataReceivedListener)
     argumentCaptor<BlePeripheralManager.OnCharacteristicWriteListener>().apply {
       verify(mockBlePeripheralManager).addOnCharacteristicWriteListener(capture())
-      firstValue.onCharacteristicWrite(testBluetoothDevice, testReadCharacteristic, testMessage)
+      firstValue.onCharacteristicWrite(testReadCharacteristic, testMessage)
     }
     verify(mockDataReceivedListener).onDataReceived(testProtocolId, testMessage)
-  }
-
-  @Test
-  fun onMessageReceived_unknownDevice_disconnect() {
-    val testReadCharacteristic =
-      BluetoothGattCharacteristic(
-        testReadCharacteristicUuid,
-        BluetoothGattCharacteristic.PROPERTY_WRITE or
-          BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
-        BluetoothGattCharacteristic.PERMISSION_WRITE
-      )
-    val testProtocolId = establishConnection(testBluetoothDevice)
-    blePeripheralProtocol.registerDataReceivedListener(testProtocolId, mockDataReceivedListener)
-    argumentCaptor<BlePeripheralManager.OnCharacteristicWriteListener>().apply {
-      verify(mockBlePeripheralManager).addOnCharacteristicWriteListener(capture())
-      firstValue.onCharacteristicWrite(unknownBluetoothDevice, testReadCharacteristic, testMessage)
-    }
-    verify(mockBlePeripheralManager).disconnect()
   }
 
   @Test
@@ -442,11 +408,11 @@ class BlePeripheralProtocolTest {
     val testProtocolId = establishConnection(testBluetoothDevice)
     blePeripheralProtocol.registerDeviceDisconnectedListener(
       testProtocolId,
-      mockDisconnectedListener
+      mockDisconnectedListener,
     )
     argumentCaptor<BlePeripheralManager.Callback>().apply {
       verify(mockBlePeripheralManager).registerCallback(capture())
-      firstValue.onRemoteDeviceDisconnected(testBluetoothDevice)
+      firstValue.onRemoteDeviceDisconnected()
     }
     verify(mockDisconnectedListener).onDeviceDisconnected(eq(testProtocolId))
   }
@@ -457,7 +423,7 @@ class BlePeripheralProtocolTest {
     val testMtuSize = 20
     blePeripheralProtocol.registerDeviceMaxDataSizeChangedListener(
       testProtocolId,
-      mockMaxDataSizeChangedListener
+      mockMaxDataSizeChangedListener,
     )
     argumentCaptor<BlePeripheralManager.Callback>().apply {
       verify(mockBlePeripheralManager).registerCallback(capture())
@@ -466,7 +432,7 @@ class BlePeripheralProtocolTest {
     verify(mockMaxDataSizeChangedListener)
       .onDeviceMaxDataSizeChanged(
         eq(testProtocolId),
-        eq(testMtuSize - BlePeripheralProtocol.ATT_PROTOCOL_BYTES)
+        eq(testMtuSize - BlePeripheralProtocol.ATT_PROTOCOL_BYTES),
       )
   }
 
@@ -481,11 +447,11 @@ class BlePeripheralProtocolTest {
     blePeripheralProtocol.startAssociationDiscovery(
       TEST_DEVICE_NAME,
       testIdentifier,
-      mockDiscoveryCallback
+      mockDiscoveryCallback,
     )
     argumentCaptor<BlePeripheralManager.Callback>().apply {
       verify(mockBlePeripheralManager).registerCallback(capture())
-      firstValue.onRemoteDeviceConnected(bluetoothDevice)
+      firstValue.onRemoteDeviceConnected()
     }
     return argumentCaptor<String>()
       .apply { verify(mockDiscoveryCallback).onDeviceConnected(capture()) }

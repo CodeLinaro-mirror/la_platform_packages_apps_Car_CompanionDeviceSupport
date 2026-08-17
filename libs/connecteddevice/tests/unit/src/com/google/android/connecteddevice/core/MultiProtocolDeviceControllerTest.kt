@@ -1145,7 +1145,7 @@ class MultiProtocolDeviceControllerTest {
   }
 
   @Test
-  fun disconectDevice_requestPhoneToDisconnect() {
+  fun disconnectDevice_requestPhoneToDisconnect() {
     startAssociation()
     val device =
       deviceController.getConnectedDevice(

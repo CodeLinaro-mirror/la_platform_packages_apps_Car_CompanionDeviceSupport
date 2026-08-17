@@ -121,14 +121,16 @@ public class TrustedDeviceDetailFragment extends Fragment {
 
   private void observeViewModel() {
     model
-        .getAssociatedDevice()
+        .getAssociationState()
         .observe(
             this,
-            device -> {
-              if (device == null) {
+            state -> {
+              if (state == null
+                  || state.getType() != TrustedDeviceViewModel.AssociationState.Type.ASSOCIATED) {
                 return;
               }
-              if (device.getId().equals(associatedDevice.getId())) {
+              AssociatedDevice device = state.getDevice();
+              if (device != null && device.getId().equals(associatedDevice.getId())) {
                 associatedDevice = device;
                 setTrustedDeviceTitle();
               }

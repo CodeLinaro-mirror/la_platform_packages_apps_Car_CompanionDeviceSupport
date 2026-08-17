@@ -16,11 +16,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.app.ActivityManager;
 import android.app.Application;
 import android.app.KeyguardManager;
 import android.os.RemoteException;
 import androidx.lifecycle.Observer;
 import androidx.test.core.app.ApplicationProvider;
+import com.google.android.connecteddevice.api.Connector;
+import com.google.android.connecteddevice.api.IOnAssociatedDevicesRetrievedListener;
 import com.google.android.connecteddevice.model.AssociatedDevice;
 import com.google.android.connecteddevice.model.ConnectedDevice;
 import com.google.android.connecteddevice.trust.TrustedDeviceViewModel.EnrollmentState;
@@ -54,6 +57,7 @@ public final class TrustedDeviceViewModelTest {
   private static final long TEST_HANDLE = 0L;
 
   @Mock private ITrustedDeviceManager mockTrustedDeviceManager;
+  @Mock private Connector mockConnector;
   private KeyguardManager keyguardManager;
   @Mock private Observer<EnrollmentState> mockEnrollmentStateObserver;
   @Mock private Observer<Integer> mockEnrollmentErrorObserver;
@@ -83,7 +87,7 @@ public final class TrustedDeviceViewModelTest {
     MockitoAnnotations.initMocks(this);
     Application application = ApplicationProvider.getApplicationContext();
     keyguardManager = application.getSystemService(KeyguardManager.class);
-    viewModel = new TrustedDeviceViewModel(application, mockTrustedDeviceManager);
+    viewModel = new TrustedDeviceViewModel(application, mockTrustedDeviceManager, mockConnector);
     viewModel.setAssociatedDevice(createAssociatedDevice());
     captureCallbacks();
   }
@@ -256,6 +260,60 @@ public final class TrustedDeviceViewModelTest {
   }
 
   @Test
+  public void updateAssociatedDeviceFromServer_retrievesAndSetsDevice() throws RemoteException {
+    AssociatedDevice testDevice = createAssociatedDevice();
+    ArgumentCaptor<Connector.Callback> callbackCaptor =
+        ArgumentCaptor.forClass(Connector.Callback.class);
+    ArgumentCaptor<IOnAssociatedDevicesRetrievedListener> listenerCaptor =
+        ArgumentCaptor.forClass(IOnAssociatedDevicesRetrievedListener.class);
+
+    verify(mockConnector).setCallback(callbackCaptor.capture());
+    callbackCaptor.getValue().onConnected();
+
+    verify(mockConnector).retrieveAssociatedDevices(listenerCaptor.capture());
+    listenerCaptor.getValue().onAssociatedDevicesRetrieved(Collections.singletonList(testDevice));
+
+    waitForLiveDataUpdate();
+
+    TrustedDeviceViewModel.AssociationState state = viewModel.getAssociationState().getValue();
+    assertThat(state).isNotNull();
+    assertThat(state.getType()).isEqualTo(TrustedDeviceViewModel.AssociationState.Type.ASSOCIATED);
+    assertThat(state.getDevice()).isEqualTo(testDevice);
+  }
+
+  @Test
+  public void updateAssociatedDeviceFromServer_ignoresDeviceForDifferentUser()
+      throws RemoteException {
+    int differentUserId = ActivityManager.getCurrentUser() + 1;
+    AssociatedDevice testDevice =
+        new AssociatedDevice(
+            TEST_ASSOCIATED_DEVICE_ID,
+            TEST_ASSOCIATED_ADDRESS,
+            TEST_ASSOCIATED_NAME,
+            /* isConnectionEnabled= */ true,
+            differentUserId);
+
+    ArgumentCaptor<Connector.Callback> callbackCaptor =
+        ArgumentCaptor.forClass(Connector.Callback.class);
+    ArgumentCaptor<IOnAssociatedDevicesRetrievedListener> listenerCaptor =
+        ArgumentCaptor.forClass(IOnAssociatedDevicesRetrievedListener.class);
+
+    verify(mockConnector).setCallback(callbackCaptor.capture());
+    callbackCaptor.getValue().onConnected();
+
+    verify(mockConnector).retrieveAssociatedDevices(listenerCaptor.capture());
+    listenerCaptor.getValue().onAssociatedDevicesRetrieved(Collections.singletonList(testDevice));
+
+    waitForLiveDataUpdate();
+
+    TrustedDeviceViewModel.AssociationState state = viewModel.getAssociationState().getValue();
+    assertThat(state).isNotNull();
+    assertThat(state.getType())
+        .isEqualTo(TrustedDeviceViewModel.AssociationState.Type.NOT_ASSOCIATED);
+    assertThat(state.getDevice()).isNull();
+  }
+
+  @Test
   public void onTrustedDeviceAdded_retrieveDeviceFromManager_updateLiveData()
       throws RemoteException {
     TrustedDevice testDevice = createTrustedDevice();
@@ -296,6 +354,7 @@ public final class TrustedDeviceViewModelTest {
     verify(mockTrustedDeviceManager).unregisterTrustedDeviceCallback(any());
     verify(mockTrustedDeviceManager).unregisterTrustedDeviceEnrollmentCallback(any());
     verify(mockTrustedDeviceManager).unregisterAssociatedDeviceCallback(any());
+    verify(mockConnector).disconnect();
   }
 
   @Test
@@ -356,7 +415,8 @@ public final class TrustedDeviceViewModelTest {
         TEST_ASSOCIATED_DEVICE_ID,
         TEST_ASSOCIATED_ADDRESS,
         TEST_ASSOCIATED_NAME,
-        /* isConnectionEnabled= */ true);
+        /* isConnectionEnabled= */ true,
+        ActivityManager.getCurrentUser());
   }
 
   private static ConnectedDevice createConnectedDevice() {

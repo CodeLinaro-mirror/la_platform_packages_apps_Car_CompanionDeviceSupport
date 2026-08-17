@@ -60,18 +60,16 @@ public class ProxyBlePeripheralManager extends BlePeripheralManager {
         @Override
         public void onRemoteDeviceConnected(BluetoothDevice device) {
           logi(TAG, "Remote device connected: " + device.getAddress());
-          connectedDevice = device;
           for (BlePeripheralManager.Callback callback : callbacks) {
-            callback.onRemoteDeviceConnected(device);
+            callback.onRemoteDeviceConnected();
           }
         }
 
         @Override
         public void onRemoteDeviceDisconnected(BluetoothDevice device) {
           logi(TAG, "Remote device disconnected: " + device.getAddress());
-          connectedDevice = null;
           for (BlePeripheralManager.Callback callback : callbacks) {
-            callback.onRemoteDeviceDisconnected(device);
+            callback.onRemoteDeviceDisconnected();
           }
         }
 
@@ -80,7 +78,7 @@ public class ProxyBlePeripheralManager extends BlePeripheralManager {
             BluetoothDevice device, BluetoothGattCharacteristic characteristic) {
           logi(TAG, "Remote device wrote to characteristic: " + characteristic.getUuid());
           for (OnCharacteristicWriteListener listener : writeListeners) {
-            listener.onCharacteristicWrite(device, characteristic, characteristic.getValue());
+            listener.onCharacteristicWrite(characteristic, characteristic.getValue());
           }
         }
 
@@ -88,7 +86,7 @@ public class ProxyBlePeripheralManager extends BlePeripheralManager {
         public void onCharacteristicUpdated(BluetoothDevice device) {
           logi(TAG, "Characteristic has been updated.");
           for (OnCharacteristicReadListener listener : readListeners) {
-            listener.onCharacteristicRead(connectedDevice);
+            listener.onCharacteristicRead();
           }
         }
 
@@ -117,8 +115,6 @@ public class ProxyBlePeripheralManager extends BlePeripheralManager {
   private MessageWriter messageWriter;
   private MessageReader messageReader;
 
-  // The connected device via proxy. For simplicity, assume only one device is connected at a time.
-  private BluetoothDevice connectedDevice;
   private AdvertiseCallback advertiseCallback;
 
   public ProxyBlePeripheralManager(SocketFactory socketFactory) {
@@ -217,14 +213,8 @@ public class ProxyBlePeripheralManager extends BlePeripheralManager {
   /** Requests to update a characteristic. */
   @Override
   public void notifyCharacteristicChanged(
-      @NonNull BluetoothDevice device,
       @NonNull BluetoothGattCharacteristic characteristic,
       boolean confirm) {
-    if (!device.getAddress().equals(connectedDevice.getAddress())) {
-      loge(TAG, "Requested to write unknown device. Ignored.");
-      return;
-    }
-
     execute(
         () -> {
           messageWriter.updateCharacteristic(characteristic);

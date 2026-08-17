@@ -19,7 +19,7 @@ package com.google.android.connecteddevice.trust.api;
 /** Listnener for trusted device enrollment notification request. */
 oneway interface IOnTrustedDeviceEnrollmentNotificationCallback {
     /** Triggered when enrollment notification is needed to continue trusted device enrollment. */
-    void onTrustedDeviceEnrollmentNotificationRequest();
+    void onTrustedDeviceEnrollmentNotificationRequest(boolean initiatedOnDevice);
 
     /** Triggered when the pending enrollment is aborted. */
     void onTrustedDeviceEnrollmentNotificationCancellation();

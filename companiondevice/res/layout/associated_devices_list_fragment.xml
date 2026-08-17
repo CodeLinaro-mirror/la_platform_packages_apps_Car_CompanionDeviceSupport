@@ -22,5 +22,6 @@
     <com.android.car.ui.recyclerview.CarUiRecyclerView
       android:id="@+id/associated_devices_list"
       android:layout_width="match_parent"
-      android:layout_height="match_parent" />
+      android:layout_height="match_parent"
+      tools:ignore="Instantiatable"/>
 </FrameLayout>

@@ -16,7 +16,6 @@
 
 package com.google.android.connecteddevice.transport.ble;
 
-import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattServer;
 import android.bluetooth.BluetoothGattService;
@@ -130,7 +129,6 @@ public abstract class BlePeripheralManager {
 
   /** Notifies the characteristic change via {@link BluetoothGattServer} */
   public abstract void notifyCharacteristicChanged(
-      @NonNull BluetoothDevice device,
       @NonNull BluetoothGattCharacteristic characteristic,
       boolean confirm);
 
@@ -159,19 +157,11 @@ public abstract class BlePeripheralManager {
      */
     void onMtuSizeChanged(int size);
 
-    /**
-     * Triggered when a device (GATT client) connected.
-     *
-     * @param device Remote device that connected on BLE.
-     */
-    void onRemoteDeviceConnected(@NonNull BluetoothDevice device);
+    /** Triggered when a device (GATT client) connected. */
+    void onRemoteDeviceConnected();
 
-    /**
-     * Triggered when a device (GATT client) disconnected.
-     *
-     * @param device Remote device that disconnected on BLE.
-     */
-    void onRemoteDeviceDisconnected(@NonNull BluetoothDevice device);
+    /** Triggered when a device (GATT client) disconnected. */
+    void onRemoteDeviceDisconnected();
   }
 
   /** An interface for classes that wish to be notified of writes to a characteristic. */
@@ -179,23 +169,17 @@ public abstract class BlePeripheralManager {
     /**
      * Triggered when this BlePeripheralManager receives a write request from a remote device.
      *
-     * @param device The bluetooth device that holds the characteristic.
      * @param characteristic The characteristic that was written to.
      * @param value The value that was written.
      */
     void onCharacteristicWrite(
-        @NonNull BluetoothDevice device,
         @NonNull BluetoothGattCharacteristic characteristic,
         @NonNull byte[] value);
   }
 
   /** An interface for classes that wish to be notified of reads on a characteristic. */
   public interface OnCharacteristicReadListener {
-    /**
-     * Triggered when this BlePeripheralManager receives a read request from a remote device.
-     *
-     * @param device The bluetooth device that holds the characteristic.
-     */
-    void onCharacteristicRead(@NonNull BluetoothDevice device);
+    /** Triggered when this BlePeripheralManager receives a read request from a remote device. */
+    void onCharacteristicRead();
   }
 }

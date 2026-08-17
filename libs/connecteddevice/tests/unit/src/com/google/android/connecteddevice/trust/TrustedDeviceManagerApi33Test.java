@@ -309,7 +309,8 @@ public final class TrustedDeviceManagerApi33Test {
     // First, the phone will send an escrow token to start the enrollment.
     manager.featureCallback.onMessageReceived(
         SECURE_CONNECTED_DEVICE, createTokenMessage(FAKE_TOKEN));
-    verify(notificationCallback).onTrustedDeviceEnrollmentNotificationRequest();
+    verify(notificationCallback)
+        .onTrustedDeviceEnrollmentNotificationRequest(/* initiatedOnDevice= */ false);
 
     // The user confirms enrollment through UI on the secure car.
     manager.processEnrollment(/* isDeviceSecure= */ true);
@@ -350,7 +351,8 @@ public final class TrustedDeviceManagerApi33Test {
     // First, the phone will send an escrow token to start the enrollment.
     manager.featureCallback.onMessageReceived(
         SECURE_CONNECTED_DEVICE, createTokenMessage(FAKE_TOKEN));
-    verify(notificationCallback).onTrustedDeviceEnrollmentNotificationRequest();
+    verify(notificationCallback)
+        .onTrustedDeviceEnrollmentNotificationRequest(/* initiatedOnDevice= */ false);
 
     // The user confirms enrollment through UI on the insecure car.
     manager.processEnrollment(/* isDeviceSecure= */ false);

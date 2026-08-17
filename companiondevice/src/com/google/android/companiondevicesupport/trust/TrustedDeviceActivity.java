@@ -19,7 +19,6 @@ package com.google.android.companiondevicesupport.trust;
 import static com.android.car.ui.core.CarUi.requireToolbar;
 import static com.android.car.ui.toolbar.Toolbar.State.SUBPAGE;
 import static com.google.android.connecteddevice.api.RemoteFeature.ACTION_ASSOCIATION_SETTING;
-import static com.google.android.connecteddevice.api.RemoteFeature.ASSOCIATED_DEVICE_DATA_NAME_EXTRA;
 import static com.google.android.connecteddevice.trust.TrustedDeviceConstants.TRUSTED_DEVICE_ERROR_DISCONNECTED_DURING_ENROLLMENT;
 import static com.google.android.connecteddevice.trust.TrustedDeviceConstants.TRUSTED_DEVICE_ERROR_NO_CONNECTION;
 import static com.google.android.connecteddevice.util.SafeLog.logd;
@@ -38,6 +37,7 @@ import androidx.fragment.app.FragmentActivity;
 import android.text.Html;
 import android.text.Spanned;
 import android.widget.Toast;
+import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult;
 import androidx.annotation.Nullable;
@@ -89,7 +89,7 @@ public class TrustedDeviceActivity extends FragmentActivity {
 
   private ActivityResultLauncher<Intent> createCredentialLauncher;
   private ActivityResultLauncher<Intent> verifyCredentialLauncher;
-  private ActivityResultLauncher<Intent> retrieveDeviceLauncher;
+  private ActivityResultLauncher<Intent> associationLauncher;
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
@@ -99,14 +99,14 @@ public class TrustedDeviceActivity extends FragmentActivity {
     observeViewModel();
 
     // ActivityResultLauncher has to be registered before the activity state reaches STARTED.
-    retrieveDeviceLauncher =
-        registerForActivityResult(
-            new StartActivityForResult(), result -> onAssociatedDeviceRetrieved(result.getData()));
     createCredentialLauncher =
         registerForActivityResult(new StartActivityForResult(), result -> onLockScreenCreated());
     verifyCredentialLauncher =
         registerForActivityResult(
             new StartActivityForResult(), result -> onCredentialVerified(result.getResultCode()));
+    associationLauncher =
+        registerForActivityResult(
+            new StartActivityForResult(), result -> onAssociationResult(result));
 
     resumePreviousState(savedInstanceState);
 
@@ -115,8 +115,6 @@ public class TrustedDeviceActivity extends FragmentActivity {
     toolbar.setTitle(R.string.trusted_device_feature_title);
     toolbar.getProgressBar().setVisible(true);
     toolbar.registerBackListener(this::onBackListener);
-
-    extractAssociatedDevice();
 
     isScreenLockNewlyCreated.set(false);
     wasRelaunched.set(false);
@@ -159,14 +157,26 @@ public class TrustedDeviceActivity extends FragmentActivity {
 
   private void observeViewModel() {
     model = new ViewModelProvider(this).get(TrustedDeviceViewModel.class);
-    model.getAssociatedDevice().observe(this, this::onAssociatedDeviceEnrolled);
+    model.getAssociationState().observe(this, this::onAssociationStateChanged);
     model.getEnrollmentError().observe(this, this::onEnrollmentError);
 
     model.getEnrollmentState().observe(this, this::onEnrollmentStateChanged);
 
     model
-        .getEnabledDevice()
-        .observe(this, device -> runOnUiThread(() -> showEnrollmentSuccessToast(device)));
+        .getTrustedDevices()
+        .observe(
+            this,
+            devices -> {
+              // This is faulty logic because we always show a toast for enrollment, even when
+              // the activity is just opened with an already enrolled device.
+              // However, that doesn't happen due to the implementation of view model, which
+              // retrieves the trusted device first, then the associated device. A trusted device
+              // retrieved at onCreate() would fail the check in the logic that shows the toast.
+              if (devices != null && !devices.isEmpty()) {
+                // Each user can only have one trusted device.
+                runOnUiThread(() -> showEnrollmentSuccessToast(devices.get(0)));
+              }
+            });
     model
         .isCurrentAssociatedDeviceRemoved()
         .observe(
@@ -178,15 +188,42 @@ public class TrustedDeviceActivity extends FragmentActivity {
             });
   }
 
-  private void onAssociatedDeviceEnrolled(AssociatedDevice device) {
-    if (device == null) {
+  private void onAssociationStateChanged(TrustedDeviceViewModel.AssociationState state) {
+    if (state == null) {
       return;
     }
+    logd(TAG, "onAssociationStateChanged: " + state.getType());
+    switch (state.getType()) {
+      case NOT_ASSOCIATED -> {
+        logd(TAG, "No associated device found, launching AssociationActivity.");
+        Intent intent = new Intent(ACTION_ASSOCIATION_SETTING);
+        associationLauncher.launch(intent);
+      }
+      case ASSOCIATED -> {
+        AssociatedDevice device = state.getDevice();
+        if (device != null) {
+          onDeviceAssociated(device);
+        }
+      }
+    }
+  }
+
+  private void onDeviceAssociated(AssociatedDevice device) {
     showTrustedDeviceDetailFragment(device);
     Intent incomingIntent = getIntent();
     if (isStartedForEnrollment(incomingIntent)) {
       model.processEnrollment();
     }
+  }
+
+  private void onAssociationResult(ActivityResult result) {
+    logd(TAG, "onAssociationResult: " + result.getResultCode());
+    if (result.getResultCode() != RESULT_OK) {
+      logd(TAG, "Association canceled or failed. Finishing.");
+      finish();
+      return;
+    }
+    logd(TAG, "Association succeeded. Waiting for ViewModel update.");
   }
 
   private void onEnrollmentError(Integer error) {
@@ -220,22 +257,6 @@ public class TrustedDeviceActivity extends FragmentActivity {
       default:
         break;
     }
-  }
-
-  private void extractAssociatedDevice() {
-    Intent intent = getIntent();
-    String action = intent.getAction();
-    if (!TrustedDeviceConstants.INTENT_ACTION_TRUSTED_DEVICE_SETTING.equals(action)) {
-      retrieveAssociatedDevice();
-      return;
-    }
-    AssociatedDevice device = intent.getParcelableExtra(ASSOCIATED_DEVICE_DATA_NAME_EXTRA);
-    if (device == null) {
-      logd(TAG, "Failed to extract associated device intent, start retrieving associated device.");
-      retrieveAssociatedDevice();
-      return;
-    }
-    model.setAssociatedDevice(device);
   }
 
   private void handleNoConnectionError() {
@@ -356,15 +377,6 @@ public class TrustedDeviceActivity extends FragmentActivity {
     return keyguardManager.isDeviceSecure();
   }
 
-  private void retrieveAssociatedDevice() {
-    if (retrieveDeviceLauncher == null) {
-      loge(TAG, "No ActivityResultLauncher registered for retrieving associated device. ");
-      return;
-    }
-    Intent intent = new Intent(ACTION_ASSOCIATION_SETTING);
-    retrieveDeviceLauncher.launch(intent);
-  }
-
   private void showTrustedDeviceDetailFragment(AssociatedDevice device) {
     toolbar.getProgressBar().setVisible(false);
     TrustedDeviceDetailFragment fragment = TrustedDeviceDetailFragment.newInstance(device);
@@ -392,7 +404,8 @@ public class TrustedDeviceActivity extends FragmentActivity {
     if (device == null) {
       return;
     }
-    AssociatedDevice addedDevice = model.getAssociatedDevice().getValue();
+    TrustedDeviceViewModel.AssociationState currentState = model.getAssociationState().getValue();
+    AssociatedDevice addedDevice = currentState != null ? currentState.getDevice() : null;
     if (addedDevice == null) {
       loge(TAG, "No associated device retrieved when a trusted device has been added.");
       return;
@@ -436,22 +449,6 @@ public class TrustedDeviceActivity extends FragmentActivity {
       loge(TAG, "Unable to get KeyguardManager.");
     }
     return keyguardManager;
-  }
-
-  private void onAssociatedDeviceRetrieved(Intent data) {
-    if (data == null) {
-      loge(TAG, "Intent is null. Failed to extract associated device from intent.");
-      finish();
-      return;
-    }
-    AssociatedDevice device = data.getParcelableExtra(ASSOCIATED_DEVICE_DATA_NAME_EXTRA);
-    if (device == null) {
-      loge(TAG, "Associated device extracted from intent is null.");
-      finish();
-      return;
-    }
-    model.setAssociatedDevice(device);
-    logd(TAG, "on associated device retrieved from association activity: " + device);
   }
 
   /** Dialog Fragment to notify that the device is not actively connected. */

@@ -22,7 +22,4 @@ object TransportProtocols {
 
   /** Classic Bluetooth SPP protocol. */
   const val PROTOCOL_SPP = "spp"
-
-  /** Classic Bluetooth protocol for iOS device. */
-  const val PROTOCOL_EAP = "eap"
 }

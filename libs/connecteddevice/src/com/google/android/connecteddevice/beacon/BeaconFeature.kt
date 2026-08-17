@@ -108,7 +108,7 @@ internal constructor(
   }
 
   private fun startAdvertising() {
-    logd(TAG, "Start beacon advertisement.")
+    logd(TAG, "Start beacon advertisement for $beaconUuid.")
 
     val advertiser = context.getBluetoothLeAdvertiser()
     if (advertiser == null) {

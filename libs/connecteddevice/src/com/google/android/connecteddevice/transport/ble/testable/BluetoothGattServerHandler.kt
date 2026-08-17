@@ -11,9 +11,7 @@ import android.bluetooth.BluetoothGattService
  */
 open class BluetoothGattServerHandler(private val server: BluetoothGattServer) {
   /** Directly connect to the remote [device]. See more details in [BluetoothGattServer.connect]. */
-  open fun connect(device: BluetoothDevice) {
-    server.connect(device, /* autoConnect= */ false)
-  }
+  open fun connect(device: BluetoothDevice) = server.connect(device, /* autoConnect= */ false)
 
   /** Delegates calls into [BluetoothGattServer.sendResponse] */
   open fun sendResponse(
@@ -21,7 +19,7 @@ open class BluetoothGattServerHandler(private val server: BluetoothGattServer) {
     requestId: Int,
     status: Int,
     offset: Int,
-    value: ByteArray
+    value: ByteArray,
   ) {
     server.sendResponse(device, requestId, status, offset, value)
   }
@@ -30,7 +28,7 @@ open class BluetoothGattServerHandler(private val server: BluetoothGattServer) {
   open fun notifyCharacteristicChanged(
     device: BluetoothDevice,
     characteristic: BluetoothGattCharacteristic,
-    confirm: Boolean
+    confirm: Boolean,
   ): Boolean {
     return server.notifyCharacteristicChanged(device, characteristic, confirm)
   }

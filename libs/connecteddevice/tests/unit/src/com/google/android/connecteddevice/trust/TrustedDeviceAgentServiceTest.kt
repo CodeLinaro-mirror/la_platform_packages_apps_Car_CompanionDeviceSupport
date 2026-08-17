@@ -30,7 +30,7 @@ import org.robolectric.shadows.ShadowKeyguardManager
 import org.robolectric.shadows.ShadowPowerManager
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [Build.VERSION_CODES.S, Build.VERSION_CODES.R, Build.VERSION_CODES.Q])
+@Config(sdk = [Build.VERSION_CODES.S, Build.VERSION_CODES.R])
 class TrustedDeviceAgentServiceTest {
 
   private val context = ApplicationProvider.getApplicationContext<Context>()

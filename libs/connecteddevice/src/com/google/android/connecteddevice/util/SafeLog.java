@@ -17,8 +17,9 @@
 package com.google.android.connecteddevice.util;
 
 import android.util.Log;
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import com.google.errorprone.annotations.FormatMethod;
+import com.google.errorprone.annotations.FormatString;
 
 /** Convenience logging methods that respect allow list tags. */
 public class SafeLog {
@@ -28,7 +29,17 @@ public class SafeLog {
   private SafeLog() {}
 
   /** Log message if tag is allow listed for {@code Log.VERBOSE}. */
-  public static void logv(@NonNull String tag, @NonNull String message) {
+  public static void logv(String tag, String message) {
+    if (LOCAL_MODE || Log.isLoggable(tag, Log.VERBOSE)) {
+      Log.v(tag, message);
+    }
+    Logger.getLogger().verbose(tag, message);
+  }
+
+  /** Log message with varargs if tag is allow listed for {@code Log.VERBOSE}. */
+  @FormatMethod
+  public static void logv(String tag, String format, Object... args) {
+    String message = (args == null || args.length == 0) ? format : String.format(format, args);
     if (LOCAL_MODE || Log.isLoggable(tag, Log.VERBOSE)) {
       Log.v(tag, message);
     }
@@ -36,7 +47,17 @@ public class SafeLog {
   }
 
   /** Log message if tag is allow listed for {@code Log.INFO}. */
-  public static void logi(@NonNull String tag, @NonNull String message) {
+  public static void logi(String tag, String message) {
+    if (LOCAL_MODE || Log.isLoggable(tag, Log.INFO)) {
+      Log.i(tag, message);
+    }
+    Logger.getLogger().info(tag, message);
+  }
+
+  /** Log message with varargs if tag is allow listed for {@code Log.INFO}. */
+  @FormatMethod
+  public static void logi(String tag, String format, Object... args) {
+    String message = (args == null || args.length == 0) ? format : String.format(format, args);
     if (LOCAL_MODE || Log.isLoggable(tag, Log.INFO)) {
       Log.i(tag, message);
     }
@@ -44,7 +65,17 @@ public class SafeLog {
   }
 
   /** Log message if tag is allow listed for {@code Log.DEBUG}. */
-  public static void logd(@NonNull String tag, @NonNull String message) {
+  public static void logd(String tag, String message) {
+    if (LOCAL_MODE || Log.isLoggable(tag, Log.DEBUG)) {
+      Log.d(tag, message);
+    }
+    Logger.getLogger().debug(tag, message);
+  }
+
+  /** Log message with varargs if tag is allow listed for {@code Log.DEBUG}. */
+  @FormatMethod
+  public static void logd(String tag, String format, Object... args) {
+    String message = (args == null || args.length == 0) ? format : String.format(format, args);
     if (LOCAL_MODE || Log.isLoggable(tag, Log.DEBUG)) {
       Log.d(tag, message);
     }
@@ -52,7 +83,17 @@ public class SafeLog {
   }
 
   /** Log message if tag is allow listed for {@code Log.WARN}. */
-  public static void logw(@NonNull String tag, @NonNull String message) {
+  public static void logw(String tag, String message) {
+    if (LOCAL_MODE || Log.isLoggable(tag, Log.WARN)) {
+      Log.w(tag, message);
+    }
+    Logger.getLogger().warn(tag, message);
+  }
+
+  /** Log message with varargs if tag is allow listed for {@code Log.WARN}. */
+  @FormatMethod
+  public static void logw(String tag, String format, Object... args) {
+    String message = (args == null || args.length == 0) ? format : String.format(format, args);
     if (LOCAL_MODE || Log.isLoggable(tag, Log.WARN)) {
       Log.w(tag, message);
     }
@@ -60,13 +101,34 @@ public class SafeLog {
   }
 
   /** Log message if tag is allow listed for {@code Log.ERROR}. */
-  public static void loge(@NonNull String tag, @NonNull String message) {
-    loge(tag, message, /* exception= */ null);
+  public static void loge(String tag, String message) {
+    // Cast to type to avoid confusion with method with varargs.
+    loge(tag, message, (Exception) null);
+  }
+
+  /** Log message with varargs if tag is allow listed for {@code Log.ERROR}. */
+  @FormatMethod
+  public static void loge(String tag, String format, Object... args) {
+    String message = (args == null || args.length == 0) ? format : String.format(format, args);
+    if (LOCAL_MODE || Log.isLoggable(tag, Log.ERROR)) {
+      Log.e(tag, message);
+    }
+    Logger.getLogger().error(tag, message);
   }
 
   /** Log message and optional exception if tag is allow listed for {@code Log.ERROR}. */
+  public static void loge(String tag, String message, @Nullable Exception exception) {
+    if (LOCAL_MODE || Log.isLoggable(tag, Log.ERROR)) {
+      Log.e(tag, message, exception);
+    }
+    Logger.getLogger().error(tag, message, exception);
+  }
+
+  /** Log message and exception with varargs if tag is allow listed for {@code Log.ERROR}. */
+  @FormatMethod
   public static void loge(
-      @NonNull String tag, @NonNull String message, @Nullable Exception exception) {
+      String tag, @Nullable Exception exception, String format, Object... args) {
+    String message = (args == null || args.length == 0) ? format : String.format(format, args);
     if (LOCAL_MODE || Log.isLoggable(tag, Log.ERROR)) {
       Log.e(tag, message, exception);
     }

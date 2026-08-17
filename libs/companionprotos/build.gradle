@@ -21,7 +21,7 @@ sourceSets {
 }
 
 dependencies {
-    implementation "com.google.protobuf:protobuf-java:3.17.2"
+    implementation "com.google.protobuf:protobuf-java:3.21.7"
 }
 
 protobuf {

@@ -83,7 +83,7 @@ class CompanionProtocolRegistry(
           TAG,
           "Received a null binding when attempting to connect to service. No protocols will " +
             "connect and the platform will be inoperable. Please verify there have not been " +
-            "any modifications to the ConnectedDeviceService's onBind() method."
+            "any modifications to the ConnectedDeviceService's onBind() method.",
         )
       }
     }
@@ -93,7 +93,7 @@ class CompanionProtocolRegistry(
   init {
     context.registerReceiver(
       bluetoothBroadcastReceiver,
-      IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+      IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
     )
     bindToService()
   }
@@ -111,9 +111,7 @@ class CompanionProtocolRegistry(
     when (state) {
       BluetoothAdapter.STATE_ON -> {
         EventLog.onBleOn()
-        registerProtocols(
-          protocolFactory(supportedBluetoothProtocols - initializedProtocols.keys)
-        )
+        registerProtocols(protocolFactory(supportedBluetoothProtocols - initializedProtocols.keys))
       }
       BluetoothAdapter.STATE_OFF,
       BluetoothAdapter.STATE_TURNING_OFF -> {
@@ -133,7 +131,7 @@ class CompanionProtocolRegistry(
           logw(
             TAG,
             "Protocol $protocolName disconnected, while delegate is null, failed to inform " +
-              "remote service."
+              "remote service.",
           )
           return
         }
@@ -157,17 +155,19 @@ class CompanionProtocolRegistry(
       logw(TAG, "Delegate is not currently connected. Unable to initialize protocols.")
       return
     }
-    protocols.filter { it.key !in initializedProtocols.keys }.forEach{ (name, protocol) ->
-      initializedProtocols[name] = protocol
-      if (name in supportedMainProtocols) {
-        logd(TAG, "Add protocol $name to general transport protocol.")
-        delegate.addProtocol(protocol)
+    protocols
+      .filter { it.key !in initializedProtocols.keys }
+      .forEach { (name, protocol) ->
+        initializedProtocols[name] = protocol
+        if (name in supportedMainProtocols) {
+          logd(TAG, "Add protocol $name to general transport protocol.")
+          delegate.addProtocol(protocol)
+        }
+        if (name in supportedOobProtocols) {
+          logd(TAG, "Add protocol $name to OOB transport protocol.")
+          delegate.addOobProtocol(protocol)
+        }
       }
-      if (name in supportedOobProtocols) {
-        logd(TAG, "Add protocol $name to OOB transport protocol.")
-        delegate.addOobProtocol(protocol)
-      }
-    }
   }
 
   override fun cleanUp() {
@@ -187,11 +187,7 @@ class CompanionProtocolRegistry(
     const val ACTION_BIND_PROTOCOL = "com.google.android.connecteddevice.BIND_PROTOCOL"
 
     private val BLUETOOTH_PROTOCOLS =
-      setOf(
-        TransportProtocols.PROTOCOL_BLE_PERIPHERAL,
-        TransportProtocols.PROTOCOL_SPP,
-        TransportProtocols.PROTOCOL_EAP
-      )
+      setOf(TransportProtocols.PROTOCOL_BLE_PERIPHERAL, TransportProtocols.PROTOCOL_SPP)
     private val DEFAULT_TRANSPORT_PROTOCOLS = arrayOf(TransportProtocols.PROTOCOL_BLE_PERIPHERAL)
     /** `string-array` Supported transport protocols. */
     @VisibleForTesting

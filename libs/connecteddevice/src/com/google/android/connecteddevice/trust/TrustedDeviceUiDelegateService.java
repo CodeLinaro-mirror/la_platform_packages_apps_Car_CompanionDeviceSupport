@@ -21,6 +21,7 @@ import static com.google.android.connecteddevice.util.SafeLog.logd;
 import static com.google.android.connecteddevice.util.SafeLog.loge;
 import static com.google.android.connecteddevice.util.SafeLog.logw;
 
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -32,6 +33,7 @@ import android.content.ServiceConnection;
 import android.os.IBinder;
 import android.os.RemoteException;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import com.google.android.connecteddevice.service.MetaDataService;
 import com.google.android.connecteddevice.trust.api.IOnTrustedDeviceEnrollmentNotificationCallback;
 import com.google.android.connecteddevice.trust.api.ITrustedDeviceManager;
@@ -56,7 +58,7 @@ public class TrustedDeviceUiDelegateService extends MetaDataService {
       "com.google.android.connecteddevice.trust.enrollment_notification_content";
 
   private NotificationManager notificationManager;
-  private ITrustedDeviceManager trustedDeviceManager;
+  @VisibleForTesting protected ITrustedDeviceManager trustedDeviceManager;
 
   @Override
   public void onCreate() {
@@ -107,7 +109,8 @@ public class TrustedDeviceUiDelegateService extends MetaDataService {
     notificationManager.notify(/* tag = */ null, ENROLLMENT_NOTIFICATION_ID, notification);
   }
 
-  private void registerCallbacks() {
+  @VisibleForTesting
+  protected void registerCallbacks() {
     if (trustedDeviceManager == null) {
       loge(TAG, "Failed to register callbacks, service not connected.");
       return;
@@ -157,7 +160,17 @@ public class TrustedDeviceUiDelegateService extends MetaDataService {
   private final IOnTrustedDeviceEnrollmentNotificationCallback enrollmentNotificationCallback =
       new IOnTrustedDeviceEnrollmentNotificationCallback.Stub() {
         @Override
-        public void onTrustedDeviceEnrollmentNotificationRequest() {
+        public void onTrustedDeviceEnrollmentNotificationRequest(boolean initiatedOnDevice) {
+          if (initiatedOnDevice) {
+            logd(TAG, "Enrollment is initiated on device. Skipping notification.");
+            try {
+              trustedDeviceManager.processEnrollment(isDeviceSecure());
+            } catch (RemoteException e) {
+              loge(TAG, "Failed to process enrolllment.");
+            }
+            return;
+          }
+
           showEnrollmentNotification();
         }
 
@@ -171,4 +184,13 @@ public class TrustedDeviceUiDelegateService extends MetaDataService {
           notificationManager.cancel(ENROLLMENT_NOTIFICATION_ID);
         }
       };
+
+  private boolean isDeviceSecure() {
+    KeyguardManager keyguardManager = getSystemService(KeyguardManager.class);
+    if (keyguardManager == null) {
+      logd(TAG, "Could not get KeyguardManager; default to device not-secure.");
+      return false;
+    }
+    return keyguardManager.isDeviceSecure();
+  }
 }

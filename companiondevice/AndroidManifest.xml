@@ -56,6 +56,19 @@
     <!-- Required for Play Store listing when application is AUTOMOTIVE exclusive -->
     <uses-feature android:name="android.hardware.type.automotive" android:required="true" />
 
+    <!--
+      The package list below must match the binder_client_allowlist in
+      third_party/java_src/android_libs/connecteddevice/java/com/google/android/connecteddevice/res/values/config.xml
+    -->
+    <!-- LINT.IfChange(companion_device_queries) -->
+    <queries>
+      <package android:name="com.google.android.car.setupwizard" />
+      <package android:name="com.google.android.companion.ats.app" />
+      <package android:name="com.google.android.companiondevicesupport" />
+      <package android:name="com.google.android.gms" />
+    </queries>
+    <!-- LINT.ThenChange(//depot/google3/third_party/java_src/android_libs/connecteddevice/java/com/google/android/connecteddevice/res/values/config.xml:binder_client_allowlist) -->
+
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_directions_car_filled"
@@ -81,8 +94,6 @@
                 android:resource="@string/car_association_service_uuid" />
             <meta-data android:name="com.google.android.connecteddevice.transport_protocols"
                 android:resource="@array/transport_protocols" />
-            <meta-data android:name="com.google.android.connecteddevice.car_eap_oob_protocol_name"
-                android:resource="@string/car_eap_oob_protocol_name" />
             <meta-data android:name="com.google.android.connecteddevice.enable_beacon"
                 android:resource="@bool/enable_beacon" />
             <meta-data android:name="com.google.android.connecteddevice.enable_periodic_ping"
@@ -118,20 +129,6 @@
                 android:resource="@array/transport_protocols" />
             <meta-data android:name="com.google.android.connecteddevice.supported_oob_channels"
                 android:resource="@array/supported_oob_channels"/>
-        </service>
-        <service
-            android:name="com.google.android.companiondevicesupport.eap.EapService"
-            android:exported="false">
-            <meta-data android:name="com.google.android.connecteddevice.association_service_uuid"
-                android:resource="@string/car_association_service_uuid" />
-            <meta-data android:name="com.google.android.connecteddevice.transport_protocols"
-                android:resource="@array/transport_protocols" />
-            <meta-data android:name="com.google.android.connecteddevice.supported_oob_channels"
-                android:resource="@array/supported_oob_channels"/>
-            <meta-data android:name="com.google.android.connecteddevice.car_eap_client_name"
-                android:resource="@string/car_eap_client_name" />
-            <meta-data android:name="com.google.android.connecteddevice.car_eap_service_name"
-                android:resource="@string/car_eap_service_name" />
         </service>
         <!--  Export this activity only for automated test. -->
         <activity android:name=".AssociationActivity"

@@ -15,7 +15,6 @@
  */
 package com.google.android.connecteddevice.transport.ble
 
-import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattService
@@ -59,26 +58,26 @@ constructor(
     BluetoothGattCharacteristic(
       writeCharacteristicUuid,
       BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_READ,
-      BluetoothGattCharacteristic.PERMISSION_READ
+      BluetoothGattCharacteristic.PERMISSION_READ,
     )
   private val readCharacteristic =
     BluetoothGattCharacteristic(
       readCharacteristicUuid,
       BluetoothGattCharacteristic.PROPERTY_WRITE or
         BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
-      BluetoothGattCharacteristic.PERMISSION_WRITE
+      BluetoothGattCharacteristic.PERMISSION_WRITE,
     )
   private val serviceChangedCharacteristic =
     BluetoothGattCharacteristic(
       serviceChangedCharacteristicUuid,
       BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_READ,
-      BluetoothGattCharacteristic.PERMISSION_READ
+      BluetoothGattCharacteristic.PERMISSION_READ,
     )
   private val advertiseDataCharacteristic =
     BluetoothGattCharacteristic(
       advertiseDataCharacteristicUuid,
       BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_READ,
-      BluetoothGattCharacteristic.PERMISSION_READ
+      BluetoothGattCharacteristic.PERMISSION_READ,
     )
 
   private val peripheralCallback: BlePeripheralManager.Callback =
@@ -92,12 +91,11 @@ constructor(
         }
       }
 
-      override fun onRemoteDeviceConnected(device: BluetoothDevice) {
-        bluetoothDevice = device
+      override fun onRemoteDeviceConnected() {
         val currentProtocolId = createProtocolId()
         protocolId = currentProtocolId
 
-        logd(TAG, "Remote device ${device.address} connected. Protocol ID: $protocolId")
+        logd(TAG, "Remote device connected. Protocol ID: $currentProtocolId")
 
         discoveryCallback?.onDeviceConnected(currentProtocolId)
 
@@ -110,28 +108,14 @@ constructor(
         stopAdvertising()
       }
 
-      override fun onRemoteDeviceDisconnected(device: BluetoothDevice) {
-        logd(
-          TAG,
-          "Remote device ${device.address} disconnected. Current connected device: " +
-            "${bluetoothDevice?.address}"
-        )
-
-        if (device != bluetoothDevice) {
-          loge(
-            TAG,
-            "Disconnected from device ${device.address} that is not the expected device " +
-              "${bluetoothDevice?.address}. Ignoring."
-          )
-          return
-        }
-        bluetoothDevice = null
+      override fun onRemoteDeviceDisconnected() {
+        logd(TAG, "Remote device disconnected.")
 
         val currentProtocolId = protocolId
         if (currentProtocolId == null) {
           logw(
             TAG,
-            "Device disconnected but no protocol ID. Cannot notify disconnect listeners. Ignore."
+            "Device disconnected but no protocol ID. Cannot notify disconnect listeners. Ignore.",
           )
           return
         }
@@ -153,8 +137,7 @@ constructor(
   private var maxWriteSize: Int = defaultMtuSize - ATT_PROTOCOL_BYTES
   // Indicates ongoing connection discovery if not null
   private var deviceId: UUID? = null
-  /** Current connected bluetooth device */
-  private var bluetoothDevice: BluetoothDevice? = null
+
   /** The id of the current connection */
   private var protocolId: String? = null
   // Indicates ongoing association advertising if not null
@@ -198,14 +181,14 @@ constructor(
       identifier.uuid,
       advertiseCallback,
       scanResponse = ByteUtils.hexStringToByteArray(name),
-      scanResponseUuid = reconnectDataUuid
+      scanResponseUuid = reconnectDataUuid,
     )
   }
 
   override fun startConnectionDiscovery(
     id: ParcelUuid,
     challenge: ConnectChallenge,
-    callback: IDiscoveryCallback
+    callback: IDiscoveryCallback,
   ) {
     deviceId = id.uuid
     discoveryCallback = callback
@@ -219,7 +202,7 @@ constructor(
               logd(TAG, "Timeout period expired without a connection. Restarting advertisement.")
               retryConnectionDiscovery(id.uuid, challenge, callback)
             },
-            maxReconnectAdvertisementDuration.toMillis()
+            maxReconnectAdvertisementDuration.toMillis(),
           )
           logd(TAG, "Successfully started advertising for device $id.")
           callback.onDiscoveryStartedSuccessfully()
@@ -244,7 +227,7 @@ constructor(
   private fun retryConnectionDiscovery(
     deviceId: UUID,
     connectChallenge: ConnectChallenge,
-    discoveryCallback: IDiscoveryCallback
+    discoveryCallback: IDiscoveryCallback,
   ) {
     stopConnectionDiscovery(ParcelUuid(deviceId))
     startConnectionDiscovery(ParcelUuid(deviceId), connectChallenge, discoveryCallback)
@@ -273,12 +256,6 @@ constructor(
   }
 
   override fun sendData(protocolId: String, data: ByteArray, callback: IDataSendCallback?) {
-    val device: BluetoothDevice? = bluetoothDevice
-    if (device == null) {
-      loge(TAG, "Failed to send data, no connected device.")
-      callback?.onDataFailedToSend()
-      return
-    }
     if (protocolId != this.protocolId) {
       loge(TAG, "Failed to send data, no connected device matches protocol id $protocolId.")
       callback?.onDataFailedToSend()
@@ -287,18 +264,14 @@ constructor(
     if (data.size > maxWriteSize) {
       loge(
         TAG,
-        "Failed to send data, data size ${data.size} exceeds the max write size $maxWriteSize."
+        "Failed to send data, data size ${data.size} exceeds the max write size $maxWriteSize.",
       )
       callback?.onDataFailedToSend()
       return
     }
     dataSendCallback = callback
     writeCharacteristic.value = data
-    blePeripheralManager.notifyCharacteristicChanged(
-      device,
-      writeCharacteristic,
-      /* confirm= */ false
-    )
+    blePeripheralManager.notifyCharacteristicChanged(writeCharacteristic, /* confirm= */ false)
   }
 
   override fun disconnectDevice(protocolId: String) {
@@ -318,7 +291,6 @@ constructor(
     logd(TAG, "Resetting protocol.")
     stopAdvertising()
     blePeripheralManager.cleanup()
-    bluetoothDevice = null
     protocolId = null
     dataSendCallback = null
   }
@@ -333,7 +305,7 @@ constructor(
     advertiseData: ByteArray? = null,
     advertiseDataUuid: UUID? = null,
     scanResponse: ByteArray? = null,
-    scanResponseUuid: UUID? = null
+    scanResponseUuid: UUID? = null,
   ) {
     logd(TAG, "Starting advertising for service $serviceUuid.")
     val gattService = BluetoothGattService(serviceUuid, BluetoothGattService.SERVICE_TYPE_PRIMARY)
@@ -362,7 +334,7 @@ constructor(
       gattService,
       advertiseDataBuilder.build(),
       scanResponseBuilder.build(),
-      callback
+      callback,
     )
   }
 
@@ -374,41 +346,19 @@ constructor(
     }
   }
 
-  private fun onCharacteristicRead(device: BluetoothDevice) {
-    if (device != bluetoothDevice) {
-      logw(
-        TAG,
-        "Received a read notification from device ${device.address} that is not the expected" +
-          " device ${bluetoothDevice?.address}. Ignoring."
-      )
-      return
-    }
+  private fun onCharacteristicRead() {
     // Clear the callback first because it may be set inside the callback's method call.
     val callback = dataSendCallback
     dataSendCallback = null
     callback?.onDataSentSuccessfully()
   }
 
-  private fun onCharacteristicWrite(
-    device: BluetoothDevice,
-    characteristic: BluetoothGattCharacteristic,
-    value: ByteArray
-  ) {
-    logd(TAG, "Received a message from device ${device.address}.")
-    if (device != bluetoothDevice) {
-      logw(
-        TAG,
-        "Received a message from device ${device.address} that is not expected" +
-          " device ${bluetoothDevice?.address}. Disconnect."
-      )
-      blePeripheralManager.disconnect()
-      return
-    }
+  private fun onCharacteristicWrite(characteristic: BluetoothGattCharacteristic, value: ByteArray) {
     if (characteristic.uuid != readCharacteristic.uuid) {
       logw(
         TAG,
         "Received a write to a characteristic ${characteristic.uuid} that is not the expected" +
-          " UUID ${readCharacteristic.uuid}. Ignoring."
+          " UUID ${readCharacteristic.uuid}. Ignoring.",
       )
       return
     }
@@ -419,7 +369,7 @@ constructor(
     val descriptor =
       BluetoothGattDescriptor(
         CLIENT_CHARACTERISTIC_CONFIG,
-        BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE
+        BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE,
       )
     descriptor.value = BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
     return descriptor

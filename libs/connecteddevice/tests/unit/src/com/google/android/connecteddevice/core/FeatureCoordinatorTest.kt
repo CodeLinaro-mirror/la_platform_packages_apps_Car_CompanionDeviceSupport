@@ -1,7 +1,12 @@
 package com.google.android.connecteddevice.core
 
+import android.content.Context
+import android.os.Binder
+import android.os.IBinder
+import android.os.Parcel
 import android.os.ParcelUuid
 import androidx.lifecycle.testing.TestLifecycleOwner
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.android.companionprotos.OperationProto.OperationType
 import com.google.android.companionprotos.message
@@ -32,6 +37,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.util.concurrent.MoreExecutors.directExecutor
 import com.google.protobuf.ByteString
 import java.util.UUID
+import kotlin.test.assertFailsWith
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,9 +49,14 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowBinder
 
 @RunWith(AndroidJUnit4::class)
 class FeatureCoordinatorTest {
+  private val context = ApplicationProvider.getApplicationContext<Context>()
+  private val binderAllowlist = arrayOf("com.android.google.companion.allowlist")
+
   private val mockController: DeviceController = mock()
   private val mockStorage: ConnectedDeviceStorage = mock()
   private val mockLoggingManager: LoggingManager = mock()
@@ -53,7 +64,9 @@ class FeatureCoordinatorTest {
 
   private val coordinator =
     FeatureCoordinator(
+      context,
       TestLifecycleOwner(),
+      binderAllowlist,
       mockController,
       mockStorage,
       mockSystemQueryCache,
@@ -62,6 +75,71 @@ class FeatureCoordinatorTest {
     )
 
   private val safeCoordinator = coordinator.safeFeatureCoordinator
+
+  private fun runWithSimulatedPackage(packageName: String, uid: Int, block: () -> Unit) {
+    val originalUid = Binder.getCallingUid()
+    shadowOf(context.packageManager).setPackagesForUid(uid, packageName)
+    ShadowBinder.setCallingUid(uid)
+    try {
+      block()
+    } finally {
+      ShadowBinder.setCallingUid(originalUid)
+    }
+  }
+
+  @Test
+  fun init_emptyStringInBinderAllowlist_throwsException() {
+    assertFailsWith<IllegalArgumentException> {
+      FeatureCoordinator(
+        context,
+        TestLifecycleOwner(),
+        binderAllowlist + listOf(""),
+        mockController,
+        mockStorage,
+        mockSystemQueryCache,
+        mockLoggingManager,
+        directExecutor(),
+      )
+    }
+  }
+
+  @Test
+  fun onTransact_notInAllowlist_throwsException() {
+    val exception =
+      assertFailsWith<SecurityException> {
+        coordinator.onTransact(code = 0, data = Parcel.obtain(), reply = null, flags = 0)
+      }
+
+    assertThat(exception.message).isEqualTo("FeatureCoordinator: Caller is not allowlisted.")
+  }
+
+  @Test
+  fun onTransact_nullNotInAllowlist_throwsException() {
+    shadowOf(context.packageManager).setPackagesForUid(Binder.getCallingUid())
+
+    val exception =
+      assertFailsWith<SecurityException> {
+        coordinator.onTransact(code = 0, data = Parcel.obtain(), reply = null, flags = 0)
+      }
+
+    assertThat(exception.message).isEqualTo("FeatureCoordinator: Caller is not allowlisted.")
+  }
+
+  @Test
+  fun onTransact_inAllowlist() {
+    shadowOf(context.packageManager)
+      .setPackagesForUid(Binder.getCallingUid(), "com.android.google.companion.allowlist")
+
+    // onTransact() passes the parameters into the native side for more checkings. The mock data
+    // cannot pass those tests so this test will always get an exception.
+    // As a workaround, check we get an exception from the next layer, indicating the package name
+    // passsed the allowlist check.
+    val exception: SecurityException =
+      assertFailsWith<SecurityException> {
+        coordinator.onTransact(code = 0, data = Parcel.obtain(), reply = null, flags = 0)
+      }
+    assertThat(exception.message).isEqualTo("Binder invocation to an incorrect interface")
+  }
 
   @Test
   fun connectedDevicesForDriver_returnsOnlyDriverDevices() {
@@ -453,13 +531,54 @@ class FeatureCoordinatorTest {
         /* hasSecureChannel= */ true,
       )
 
-    coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
-    coordinator.registerDeviceCallback(connectedDevice, recipientId, duplicateDeviceCallback)
+    runWithSimulatedPackage("package.one", 10001) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
+    }
+    runWithSimulatedPackage("package.two", 10002) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, duplicateDeviceCallback)
+    }
 
     verify(deviceCallback)
       .onDeviceError(connectedDevice, DEVICE_ERROR_INSECURE_RECIPIENT_ID_DETECTED)
     verify(duplicateDeviceCallback)
       .onDeviceError(connectedDevice, DEVICE_ERROR_INSECURE_RECIPIENT_ID_DETECTED)
+  }
+
+  @Test
+  fun registerDeviceCallback_samePackageReRegistrationEvictsOld() {
+    val deviceCallback: IDeviceCallback = mockToBeAlive()
+    val duplicateDeviceCallback: IDeviceCallback = mockToBeAlive()
+    val recipientId = ParcelUuid(UUID.randomUUID())
+    val connectedDevice =
+      ConnectedDevice(
+        UUID.randomUUID().toString(),
+        "testDeviceName",
+        /* belongsToDriver= */ true,
+        /* hasSecureChannel= */ true,
+      )
+
+    runWithSimulatedPackage("package.one", 10001) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
+    }
+
+    runWithSimulatedPackage("package.one", 10002) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, duplicateDeviceCallback)
+    }
+
+    verify(deviceCallback, never()).onDeviceError(any(), any())
+    verify(duplicateDeviceCallback, never()).onDeviceError(any(), any())
+
+    val message =
+      DeviceMessage.createOutgoingMessage(
+        recipientId.uuid,
+        /* isMessageEncrypted= */ true,
+        CLIENT_MESSAGE,
+        ByteUtils.randomBytes(10),
+      )
+    coordinator.onMessageReceivedInternal(connectedDevice, message)
+
+    verify(duplicateDeviceCallback).onMessageReceived(eq(connectedDevice), any())
+    verify(deviceCallback, never()).onMessageReceived(eq(connectedDevice), any())
   }
 
   @Test
@@ -483,6 +602,34 @@ class FeatureCoordinatorTest {
   }
 
   @Test
+  fun registerDeviceCallback_cleanUpOnBinderDeath() {
+    val deviceCallback: IDeviceCallback = mockToBeAlive()
+    val duplicateDeviceCallback: IDeviceCallback = mockToBeAlive()
+    val recipientId = ParcelUuid(UUID.randomUUID())
+    val connectedDevice =
+      ConnectedDevice(
+        UUID.randomUUID().toString(),
+        "testDeviceName",
+        /* belongsToDriver= */ true,
+        /* hasSecureChannel= */ true,
+      )
+
+    coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
+
+    val binder = deviceCallback.asBinder()
+    val deathRecipientCaptor = argumentCaptor<IBinder.DeathRecipient>()
+    verify(binder).linkToDeath(deathRecipientCaptor.capture(), eq(0))
+    val deathRecipient = deathRecipientCaptor.firstValue
+
+    deathRecipient.binderDied()
+
+    coordinator.registerDeviceCallback(connectedDevice, recipientId, duplicateDeviceCallback)
+
+    verify(duplicateDeviceCallback, never())
+      .onDeviceError(connectedDevice, DEVICE_ERROR_INSECURE_RECIPIENT_ID_DETECTED)
+  }
+
+  @Test
   fun registerDeviceCallback_alreadyBlockedRecipientNotifiedOnRegistration() {
     val deviceCallback: IDeviceCallback = mockToBeAlive()
     val duplicateDeviceCallback: IDeviceCallback = mockToBeAlive()
@@ -495,9 +642,12 @@ class FeatureCoordinatorTest {
         /* belongsToDriver= */ true,
         /* hasSecureChannel= */ true,
       )
-    coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
-    coordinator.registerDeviceCallback(connectedDevice, recipientId, duplicateDeviceCallback)
-
+    runWithSimulatedPackage("package.one", 10001) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
+    }
+    runWithSimulatedPackage("package.two", 10002) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, duplicateDeviceCallback)
+    }
     coordinator.registerDeviceCallback(connectedDevice, recipientId, secondDuplicateDeviceCallback)
 
     verify(secondDuplicateDeviceCallback)
@@ -520,8 +670,12 @@ class FeatureCoordinatorTest {
         /* hasSecureChannel= */ true,
       )
 
-    coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
-    coordinator.registerDeviceCallback(connectedDevice, recipientId, duplicateDeviceCallback)
+    runWithSimulatedPackage("package.one", 10001) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
+    }
+    runWithSimulatedPackage("package.two", 10002) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, duplicateDeviceCallback)
+    }
 
     verify(deviceCallback)
       .onDeviceError(connectedDevice, DEVICE_ERROR_INSECURE_RECIPIENT_ID_DETECTED)
@@ -630,8 +784,12 @@ class FeatureCoordinatorTest {
         CLIENT_MESSAGE,
         ByteUtils.randomBytes(10),
       )
-    coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
-    coordinator.registerDeviceCallback(connectedDevice, recipientId, duplicateDeviceCallback)
+    runWithSimulatedPackage("package.one", 10001) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
+    }
+    runWithSimulatedPackage("package.two", 10002) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, duplicateDeviceCallback)
+    }
 
     coordinator.onMessageReceivedInternal(connectedDevice, message)
 
@@ -651,8 +809,12 @@ class FeatureCoordinatorTest {
         /* belongsToDriver= */ true,
         /* hasSecureChannel= */ true,
       )
-    coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
-    coordinator.registerDeviceCallback(connectedDevice, recipientId, duplicateDeviceCallback)
+    runWithSimulatedPackage("package.one", 10001) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
+    }
+    runWithSimulatedPackage("package.two", 10002) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, duplicateDeviceCallback)
+    }
 
     /* Clear the blocked recipient list. */
     coordinator.reset()
@@ -1289,17 +1451,63 @@ class FeatureCoordinatorTest {
         /* hasSecureChannel= */ true,
       )
 
-    safeCoordinator.registerDeviceCallback(connectedDevice.deviceId, recipientId, deviceCallback)
-    safeCoordinator.registerDeviceCallback(
-      connectedDevice.deviceId,
-      recipientId,
-      duplicateDeviceCallback,
-    )
+    runWithSimulatedPackage("package.one", 10001) {
+      safeCoordinator.registerDeviceCallback(connectedDevice.deviceId, recipientId, deviceCallback)
+    }
+    runWithSimulatedPackage("package.two", 10002) {
+      safeCoordinator.registerDeviceCallback(
+        connectedDevice.deviceId,
+        recipientId,
+        duplicateDeviceCallback,
+      )
+    }
 
     verify(deviceCallback)
       .onDeviceError(connectedDevice.deviceId, DEVICE_ERROR_INSECURE_RECIPIENT_ID_DETECTED)
     verify(duplicateDeviceCallback)
       .onDeviceError(connectedDevice.deviceId, DEVICE_ERROR_INSECURE_RECIPIENT_ID_DETECTED)
+  }
+
+  @Test
+  fun safeFC_registerDeviceCallback_samePackageReRegistrationEvictsOld() {
+    val deviceCallback: ISafeDeviceCallback = mockToBeAlive()
+    val duplicateDeviceCallback: ISafeDeviceCallback = mockToBeAlive()
+    val recipientId = ParcelUuid(UUID.randomUUID())
+    val connectedDevice =
+      ConnectedDevice(
+        UUID.randomUUID().toString(),
+        "testDeviceName",
+        /* belongsToDriver= */ true,
+        /* hasSecureChannel= */ true,
+      )
+
+    runWithSimulatedPackage("package.one", 10001) {
+      safeCoordinator.registerDeviceCallback(connectedDevice.deviceId, recipientId, deviceCallback)
+    }
+
+    runWithSimulatedPackage("package.one", 10002) {
+      safeCoordinator.registerDeviceCallback(
+        connectedDevice.deviceId,
+        recipientId,
+        duplicateDeviceCallback,
+      )
+    }
+
+    verify(deviceCallback, never()).onDeviceError(any(), any())
+    verify(duplicateDeviceCallback, never()).onDeviceError(any(), any())
+
+    val message =
+      DeviceMessage.createOutgoingMessage(
+        recipientId.uuid,
+        /* isMessageEncrypted= */ true,
+        CLIENT_MESSAGE,
+        ByteUtils.randomBytes(10),
+      )
+    coordinator.onMessageReceivedInternal(connectedDevice, message)
+
+    verify(duplicateDeviceCallback)
+      .onMessageReceived(eq(connectedDevice.deviceId), eq(message.message))
+    verify(deviceCallback, never()).onMessageReceived(any(), any())
   }
 
   @Test
@@ -1315,12 +1523,16 @@ class FeatureCoordinatorTest {
         /* hasSecureChannel= */ true,
       )
 
-    coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
-    safeCoordinator.registerDeviceCallback(
-      connectedDevice.deviceId,
-      recipientId,
-      duplicateDeviceCallback,
-    )
+    runWithSimulatedPackage("package.one", 10001) {
+      coordinator.registerDeviceCallback(connectedDevice, recipientId, deviceCallback)
+    }
+    runWithSimulatedPackage("package.two", 10002) {
+      safeCoordinator.registerDeviceCallback(
+        connectedDevice.deviceId,
+        recipientId,
+        duplicateDeviceCallback,
+      )
+    }
 
     verify(deviceCallback)
       .onDeviceError(connectedDevice, DEVICE_ERROR_INSECURE_RECIPIENT_ID_DETECTED)
@@ -1369,12 +1581,16 @@ class FeatureCoordinatorTest {
         /* belongsToDriver= */ true,
         /* hasSecureChannel= */ true,
       )
-    safeCoordinator.registerDeviceCallback(connectedDevice.deviceId, recipientId, deviceCallback)
-    safeCoordinator.registerDeviceCallback(
-      connectedDevice.deviceId,
-      recipientId,
-      duplicateDeviceCallback,
-    )
+    runWithSimulatedPackage("package.one", 10001) {
+      safeCoordinator.registerDeviceCallback(connectedDevice.deviceId, recipientId, deviceCallback)
+    }
+    runWithSimulatedPackage("package.two", 10002) {
+      safeCoordinator.registerDeviceCallback(
+        connectedDevice.deviceId,
+        recipientId,
+        duplicateDeviceCallback,
+      )
+    }
 
     safeCoordinator.registerDeviceCallback(
       connectedDevice.deviceId,
@@ -1482,12 +1698,16 @@ class FeatureCoordinatorTest {
         CLIENT_MESSAGE,
         ByteUtils.randomBytes(10),
       )
-    safeCoordinator.registerDeviceCallback(connectedDevice.deviceId, recipientId, deviceCallback)
-    safeCoordinator.registerDeviceCallback(
-      connectedDevice.deviceId,
-      recipientId,
-      duplicateDeviceCallback,
-    )
+    runWithSimulatedPackage("package.one", 10001) {
+      safeCoordinator.registerDeviceCallback(connectedDevice.deviceId, recipientId, deviceCallback)
+    }
+    runWithSimulatedPackage("package.two", 10002) {
+      safeCoordinator.registerDeviceCallback(
+        connectedDevice.deviceId,
+        recipientId,
+        duplicateDeviceCallback,
+      )
+    }
 
     coordinator.onMessageReceivedInternal(connectedDevice, message)
 
@@ -1507,12 +1727,16 @@ class FeatureCoordinatorTest {
         /* belongsToDriver= */ true,
         /* hasSecureChannel= */ true,
       )
-    safeCoordinator.registerDeviceCallback(connectedDevice.deviceId, recipientId, deviceCallback)
-    safeCoordinator.registerDeviceCallback(
-      connectedDevice.deviceId,
-      recipientId,
-      duplicateDeviceCallback,
-    )
+    runWithSimulatedPackage("package.one", 10001) {
+      safeCoordinator.registerDeviceCallback(connectedDevice.deviceId, recipientId, deviceCallback)
+    }
+    runWithSimulatedPackage("package.two", 10002) {
+      safeCoordinator.registerDeviceCallback(
+        connectedDevice.deviceId,
+        recipientId,
+        duplicateDeviceCallback,
+      )
+    }
 
     // Clear the blocked recipient list.
     coordinator.reset()
@@ -1674,6 +1898,41 @@ class FeatureCoordinatorTest {
 
       verify(listener).onAssociatedDevicesRetrieved(driverDevices.map { it.id })
     }
+
+  @Test
+  fun safeFC_onTransact_notInAllowlist_throwsException() {
+    val exception =
+      assertFailsWith<SecurityException> {
+        safeCoordinator.onTransact(
+          /* code= */ 0,
+          /* data= */ Parcel.obtain(),
+          /* reply= */ null,
+          /* flags= */ 0,
+        )
+      }
+    assertThat(exception.message).isEqualTo("SafeFeatureCoordinator: Caller is not allowlisted.")
+  }
+
+  @Test
+  fun safeFC_onTransact_inAllowlist() {
+    shadowOf(context.packageManager)
+      .setPackagesForUid(Binder.getCallingUid(), "com.android.google.companion.allowlist")
+
+    // onTransact() passes the parameters into the native side for more checkings. The mock data
+    // cannot pass those tests so this test will always get an exception.
+    // As a workaround, check we get an exception from the next layer, indicating the package name
+    // passsed the allowlist check.
+    val exception: SecurityException =
+      assertFailsWith<SecurityException> {
+        safeCoordinator.onTransact(
+          /* code= */ 0,
+          /* data= */ Parcel.obtain(),
+          /* reply= */ null,
+          /* flags= */ 0,
+        )
+      }
+    assertThat(exception.message).isEqualTo("Binder invocation to an incorrect interface")
+  }
 
   companion object {
     private const val TAG = "FeatureCoordinatorTest"

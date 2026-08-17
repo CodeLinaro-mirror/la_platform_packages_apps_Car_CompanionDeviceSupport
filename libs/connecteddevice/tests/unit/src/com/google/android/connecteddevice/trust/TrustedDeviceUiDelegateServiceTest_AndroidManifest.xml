@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools"
+          package="com.google.android.companiondevicesupport"
+          tools:ignore="all">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+    <application
+        android:label="label"
+        android:taskAffinity="">
+        <service android:name="com.google.android.connecteddevice.trust.TrustedDeviceUiDelegateService"
+                 android:exported="false">
+            <meta-data android:name="com.google.android.connecteddevice.trust.notification_channel_name"
+                android:resource="@string/trusted_device_notification_channel_name"/>
+            <meta-data android:name="com.google.android.connecteddevice.trust.enrollment_notification_icon"
+                android:resource="@drawable/ic_directions_car_filled"/>
+            <meta-data android:name="com.google.android.connecteddevice.trust.enrollment_notification_title"
+                android:resource="@string/trusted_device_notification_title"/>
+            <meta-data android:name="com.google.android.connecteddevice.trust.enrollment_notification_content"
+                android:resource="@string/trusted_device_notification_content"/>
+        </service>
+    </application>
+</manifest>

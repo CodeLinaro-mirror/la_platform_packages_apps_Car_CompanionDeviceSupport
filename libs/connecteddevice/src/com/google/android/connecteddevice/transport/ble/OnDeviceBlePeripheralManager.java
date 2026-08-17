@@ -18,6 +18,7 @@ package com.google.android.connecteddevice.transport.ble;
 
 import static com.google.android.connecteddevice.util.SafeLog.logd;
 import static com.google.android.connecteddevice.util.SafeLog.loge;
+import static com.google.android.connecteddevice.util.SafeLog.logi;
 import static com.google.android.connecteddevice.util.SafeLog.logw;
 
 import android.Manifest.permission;
@@ -56,6 +57,8 @@ public class OnDeviceBlePeripheralManager extends BlePeripheralManager {
   private static final int GATT_SERVER_RETRY_LIMIT = 20;
   private static final int GATT_SERVER_RETRY_DELAY_MS = 200;
 
+  private static final int DISCONNECT_TIMEOUT_MS = 2000;
+
   private final Handler handler;
 
   private final Context context;
@@ -63,6 +66,23 @@ public class OnDeviceBlePeripheralManager extends BlePeripheralManager {
   private final AtomicReference<BluetoothLeAdvertiser> advertiser = new AtomicReference<>();
   private final AtomicReference<BluetoothDevice> connectedDevice = new AtomicReference<>();
   private final BluetoothManagerHandler bluetoothManager;
+
+  // Force disconnect callback after a timeout since gattServer.cancelConnection()
+  // does not guarantee a connection state change callback (e.g. b/149457399).
+  private final Runnable delayedDisconnectRunnable =
+      () -> {
+        BluetoothDevice device = connectedDevice.getAndSet(null);
+        if (device != null) {
+          logw(
+              TAG,
+              "Disconnect timeout reached for device %s. Force clean up.",
+              device.getAddress());
+          clearListeners();
+          for (Callback callback : callbacks) {
+            callback.onRemoteDeviceDisconnected();
+          }
+        }
+      };
 
   private int mtuSize = 20;
 
@@ -196,9 +216,14 @@ public class OnDeviceBlePeripheralManager extends BlePeripheralManager {
   /** Notifies the characteristic change via {@link BluetoothGattServerHandler} */
   @Override
   public void notifyCharacteristicChanged(
-      BluetoothDevice device, BluetoothGattCharacteristic characteristic, boolean confirm) {
+      BluetoothGattCharacteristic characteristic, boolean confirm) {
     BluetoothGattServerHandler gattServer = this.gattServer.get();
     if (gattServer == null) {
+      return;
+    }
+    BluetoothDevice device = connectedDevice.get();
+    if (device == null) {
+      loge(TAG, "notifyCharacteristicChanged failed: no connected device");
       return;
     }
 
@@ -230,10 +255,12 @@ public class OnDeviceBlePeripheralManager extends BlePeripheralManager {
     if (device != null) {
       logd(TAG, "Canceling connection on currently connected device.");
       gattServer.cancelConnection(device);
+      handler.postDelayed(delayedDisconnectRunnable, DISCONNECT_TIMEOUT_MS);
     } else {
       logd(TAG, "No device currently connected. Ignore the disconnect request.");
     }
   }
+
 
   /**
    * Cleans up the BLE GATT server state. This will clear all the callbacks registered with the
@@ -281,61 +308,83 @@ public class OnDeviceBlePeripheralManager extends BlePeripheralManager {
     }
   }
 
+  private boolean isRecognizedDevice(BluetoothDevice device) {
+    // Classically paired device will use their true MAC address, which will not match
+    // the cached BLE device with RPA. We always accept messages from a classically paired device.
+    return device.equals(connectedDevice.get())
+        || device.getBondState() == BluetoothDevice.BOND_BONDED;
+  }
+
   private final BluetoothGattServerCallback gattServerCallback =
       new BluetoothGattServerCallback() {
         @Override
         public void onConnectionStateChange(BluetoothDevice device, int status, int newState) {
+          logd(TAG, "onConnectionStateChange: status: %d; newState: %d", status, newState);
           if (status != BluetoothGatt.GATT_SUCCESS) {
-            logd(
-                TAG,
-                "Received a connection state of "
-                    + newState
-                    + " with unsuccessful status "
-                    + status
-                    + ". Ignoring.");
+            logd(TAG, "Unsuccessful status %d with state of %d. Ignored", status, newState);
             return;
           }
           switch (newState) {
-            case BluetoothProfile.STATE_CONNECTED:
-              logd(TAG, "BLE Connection State Change: CONNECTED, Device: " + device.getAddress());
-              BluetoothGattServerHandler gattServer =
-                  OnDeviceBlePeripheralManager.this.gattServer.get();
-              if (gattServer == null) {
-                return;
-              }
-              gattServer.connect(device);
-              boolean isNew = connectedDevice.compareAndSet(null, device);
-              if (!isNew) {
-                logd(TAG, "This device has already connected. No further action required.");
-                return;
-              }
-              for (Callback callback : callbacks) {
-                callback.onRemoteDeviceConnected(device);
-              }
-              break;
-            case BluetoothProfile.STATE_DISCONNECTED:
-              logd(
-                  TAG, "BLE Connection State Change: DISCONNECTED, Device: " + device.getAddress());
+            case BluetoothProfile.STATE_CONNECTED -> {
+              logd(TAG, "BLE Connection State Change: CONNECTED, Device: %s", device.getAddress());
+
               BluetoothDevice currentDevice = connectedDevice.get();
-              if (!device.equals(currentDevice)) {
-                logw(TAG, "Unknown device disconnected; ignored. Device: " + device.getAddress());
+              if (currentDevice == null) {
+                connectedDevice.set(device);
+              } else if (device.getBondState() == BluetoothDevice.BOND_BONDED) {
+                // This happens if classic BT is paired after association. We get another
+                // device (from classic BT) connected with true MAC address. The cached
+                // BluetoothDevice with RPA will no longer work, e.g. IHU cannot send messages
+                // to the RPA address. Disconnect GATT so that the reconnection can reconcile the
+                // bluetooth addresses.
+                logd(TAG, "A bonded device connected while BLE is connected. Disconnect.");
+                disconnect();
+                return;
+              } else if (device.equals(currentDevice)) {
+                logd(TAG, "Duplicate connection event. Ignored.");
+                return;
+              } else {
+                logw(
+                    TAG,
+                    "Device %s connected while %s is already connected. Ignored.",
+                    device,
+                    currentDevice);
+                return;
+              }
+
+              // Establish a reverse GATT connection, i.e. server to device. This improves GATT
+              // connection stability.
+              if (!establishReverseGattConnection(device)) {
+                logw(TAG, "Could not connect to device %s. Continue.", device.getAddress());
+              }
+
+              for (Callback callback : callbacks) {
+                callback.onRemoteDeviceConnected();
+              }
+            }
+            case BluetoothProfile.STATE_DISCONNECTED -> {
+              logd(TAG, "Connection state change: DISCONNECTED, Device: %s", device.getAddress());
+
+              if (connectedDevice.get() == null) {
+                logd(TAG, "No device connected. Ignore disconnect event.");
+                return;
+              }
+
+              // If the BLE device is also bonded over classic, and classic disconnects, BLE
+              // should also be disconnected. The platform has already consolidated the transports
+              // so the BLE connection would also be torn down.
+              if (!isRecognizedDevice(device)) {
+                logi(TAG, "Ignore disconnection with device %s", device.getAddress());
                 return;
               }
               for (Callback callback : callbacks) {
-                logd(TAG, "Issue disconnected callback.");
-                callback.onRemoteDeviceDisconnected(device);
+                callback.onRemoteDeviceDisconnected();
               }
               connectedDevice.set(null);
               clearListeners();
-              break;
-            default:
-              logw(TAG, "Connection state not connecting or disconnecting; ignoring: " + newState);
+            }
+            default -> logw(TAG, "Ignore connection state: " + newState);
           }
-        }
-
-        @Override
-        public void onServiceAdded(int status, BluetoothGattService service) {
-          logd(TAG, "Service added status: " + status + " uuid: " + service.getUuid());
         }
 
         @Override
@@ -347,7 +396,11 @@ public class OnDeviceBlePeripheralManager extends BlePeripheralManager {
             boolean responseNeeded,
             int offset,
             byte[] value) {
-          logd(TAG, "Received a characteristic write request from Device: " + device.getAddress());
+          logd(TAG, "Received a characteristic write request from device %s", device.getAddress());
+          if (!isRecognizedDevice(device)) {
+            logi(TAG, "Ignore characteristic write request from device %s", device.getAddress());
+            return;
+          }
           BluetoothGattServerHandler gattServer =
               OnDeviceBlePeripheralManager.this.gattServer.get();
           if (gattServer == null) {
@@ -356,8 +409,17 @@ public class OnDeviceBlePeripheralManager extends BlePeripheralManager {
           logd(TAG, "Send response and notifying all listeners.");
           gattServer.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value);
           for (OnCharacteristicWriteListener listener : writeListeners) {
-            listener.onCharacteristicWrite(device, characteristic, value);
+            listener.onCharacteristicWrite(characteristic, value);
           }
+        }
+
+        @Override
+        public void onCharacteristicReadRequest(
+            BluetoothDevice device,
+            int requestId,
+            int offset,
+            BluetoothGattCharacteristic characteristic) {
+          logd(TAG, "onCharacteristicReadRequest: " + characteristic.getUuid());
         }
 
         @Override
@@ -375,12 +437,21 @@ public class OnDeviceBlePeripheralManager extends BlePeripheralManager {
                   + descriptor.getUuid()
                   + "; value: "
                   + ByteUtils.byteArrayToHexString(value));
+          if (!isRecognizedDevice(device)) {
+            return;
+          }
           BluetoothGattServerHandler gattServer =
               OnDeviceBlePeripheralManager.this.gattServer.get();
           if (gattServer == null) {
             return;
           }
           gattServer.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value);
+        }
+
+        @Override
+        public void onDescriptorReadRequest(
+            BluetoothDevice device, int requestId, int offset, BluetoothGattDescriptor descriptor) {
+          logd(TAG, "onDescriptorReadRequest: " + descriptor.getUuid());
         }
 
         @Override
@@ -396,21 +467,53 @@ public class OnDeviceBlePeripheralManager extends BlePeripheralManager {
 
         @Override
         public void onNotificationSent(BluetoothDevice device, int status) {
-          super.onNotificationSent(device, status);
-          if (status == BluetoothGatt.GATT_SUCCESS) {
-            logd(
-                TAG,
-                "Notification sent successfully. Device: "
-                    + device.getAddress()
-                    + ", Status: "
-                    + status
-                    + ". Notifying all listeners.");
-            for (OnCharacteristicReadListener listener : readListeners) {
-              listener.onCharacteristicRead(device);
-            }
-          } else {
+          if (status != BluetoothGatt.GATT_SUCCESS) {
             loge(TAG, "Notification failed. Device: " + device + ", Status: " + status);
+            return;
+          }
+
+          logd(
+              TAG,
+              "Notification sent successfully. Device: %s status: %d. Notifying all listeners.",
+              device.getAddress(),
+              status);
+          for (OnCharacteristicReadListener listener : readListeners) {
+            listener.onCharacteristicRead();
           }
         }
+
+        @Override
+        public void onServiceAdded(int status, BluetoothGattService service) {
+          logd(TAG, "onServiceAdded: status: " + status + " uuid: " + service.getUuid());
+        }
+
+        @Override
+        public void onExecuteWrite(BluetoothDevice device, int requestId, boolean execute) {
+          logd(TAG, "onExecuteWrite: from device " + device);
+        }
+
+        @Override
+        public void onPhyRead(BluetoothDevice device, int txPhy, int rxPhy, int status) {
+          logd(TAG, "onPhyRead: from device " + device);
+        }
+
+        @Override
+        public void onPhyUpdate(BluetoothDevice device, int txPhy, int rxPhy, int status) {
+          logd(TAG, "onPhyUpdate: from device " + device);
+        }
       };
+
+  private boolean establishReverseGattConnection(BluetoothDevice device) {
+    BluetoothGattServerHandler gattServer = this.gattServer.get();
+    if (gattServer == null) {
+      loge(TAG, "No GATT server instance while a device connected.");
+      return false;
+    }
+
+    logi(TAG, "GATT server connecting to %s", device);
+    if (!gattServer.connect(device)) {
+      loge(TAG, "GATT server reverse connection failed. Ignored.");
+    }
+    return true;
+  }
 }

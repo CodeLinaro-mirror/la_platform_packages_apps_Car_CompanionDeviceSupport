@@ -67,15 +67,6 @@ public final class ConnectedDeviceService extends TrunkService {
   private static final String META_ENABLE_PERIODIC_PING =
       "com.google.android.connecteddevice.enable_periodic_ping";
 
-  private static final String META_EAP_OOB_PROTOCOL_NAME =
-      "com.google.android.connecteddevice.car_eap_oob_protocol_name";
-
-  // The name should be reverse-DNS strings.
-  // Source:
-  // https://developer.apple.com/library/archive/featuredarticles/ExternalAccessoryPT/Introduction/Introduction.html#//apple_ref/doc/uid/TP40009502
-  private static final String DEFAULT_EAP_OOB_PROTOCOL_NAME =
-      "com.google.companion.oob-association";
-
   private static final String META_ENABLE_PASSENGER =
       "com.google.android.connecteddevice.enable_passenger";
 
@@ -150,21 +141,24 @@ public final class ConnectedDeviceService extends TrunkService {
     logd(TAG, "Initializing FeatureCoordinator version of the platform.");
     UUID associationUuid = UUID.fromString(requireMetaString(META_ASSOCIATION_SERVICE_UUID));
     boolean enablePassenger = getMetaBoolean(META_ENABLE_PASSENGER, false);
-    String oobProtocolName =
-        getMetaString(META_EAP_OOB_PROTOCOL_NAME, DEFAULT_EAP_OOB_PROTOCOL_NAME);
-    OobRunner oobRunner = new OobRunner(protocolDelegate, oobProtocolName);
     DeviceController deviceController =
         new MultiProtocolDeviceController(
             /* context= */ this,
             /* lifecycleOwner= */ this,
             protocolDelegate,
             storage,
-            oobRunner,
+            new OobRunner(),
             associationUuid,
             enablePassenger);
+    String[] allowlist = getResources().getStringArray(R.array.binder_client_allowlist);
     featureCoordinator =
         new FeatureCoordinator(
-            /* lifecycleOwner= */ this, deviceController, storage, loggingManager);
+            /* context= */ this,
+            /* lifecycleOwner= */ this,
+            allowlist,
+            deviceController,
+            storage,
+            loggingManager);
     logd(TAG, "Wrapping FeatureCoordinator in legacy binders for backwards compatibility.");
   }
 
@@ -271,6 +265,13 @@ public final class ConnectedDeviceService extends TrunkService {
     writer.printf(
         "Companion SDK version is %s\n",
         getResources().getString(R.string.hu_companion_sdk_version));
+
+    String allowed =
+        String.join(", ", getResources().getStringArray(R.array.binder_client_allowlist));
+    writer.printf("Allowed callers:\n%s", allowed);
+
+    // Starts a new line in the terminal.
+    writer.print('\n');
   }
 
   private void cleanup() {

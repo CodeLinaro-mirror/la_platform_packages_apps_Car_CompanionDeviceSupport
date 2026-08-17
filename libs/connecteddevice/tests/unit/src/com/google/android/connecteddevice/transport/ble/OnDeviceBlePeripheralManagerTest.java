@@ -20,6 +20,7 @@ import android.bluetooth.le.AdvertiseData;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Looper;
 import android.os.ParcelUuid;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -27,6 +28,7 @@ import com.google.android.connecteddevice.transport.ble.testable.BluetoothGattSe
 import com.google.android.connecteddevice.transport.ble.testable.BluetoothManagerHandler;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -62,6 +64,7 @@ public class OnDeviceBlePeripheralManagerTest {
     blePeripheralManager.registerCallback(mockCallback);
     testBluetoothDevice = adapter.getRemoteDevice("00:11:22:33:AA:BB");
     unknownBluetoothDevice = adapter.getRemoteDevice("99:11:22:33:AA:BB");
+    shadowOf(testBluetoothDevice).setBondState(BluetoothDevice.BOND_BONDED);
     when(mockBluetoothManager.getAdapter()).thenReturn(adapter);
     when(mockBluetoothManager.openGattServer(any())).thenReturn(mockGattServer);
     blePeripheralManager.addOnCharacteristicReadListener(mockOnCharacteristicReadListener);
@@ -105,7 +108,7 @@ public class OnDeviceBlePeripheralManagerTest {
     callback.onConnectionStateChange(
         testBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED);
 
-    verify(mockCallback).onRemoteDeviceConnected(testBluetoothDevice);
+    verify(mockCallback).onRemoteDeviceConnected();
   }
 
   @Test
@@ -117,7 +120,7 @@ public class OnDeviceBlePeripheralManagerTest {
     callback.onConnectionStateChange(
         testBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED);
 
-    verify(mockCallback).onRemoteDeviceDisconnected(testBluetoothDevice);
+    verify(mockCallback).onRemoteDeviceDisconnected();
   }
 
   @Test
@@ -129,7 +132,49 @@ public class OnDeviceBlePeripheralManagerTest {
     callback.onConnectionStateChange(
         unknownBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED);
 
-    verify(mockCallback, never()).onRemoteDeviceDisconnected(testBluetoothDevice);
+    verify(mockCallback, never()).onRemoteDeviceDisconnected();
+  }
+
+  @Test
+  public void onConnectionStateChange_duplicateDevice_ignored() {
+    BluetoothGattServerCallback callback = setupGattServer();
+
+    callback.onConnectionStateChange(
+        testBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED);
+    callback.onConnectionStateChange(
+        testBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED);
+
+    // Connection callback is only invoked once.
+    verify(mockCallback).onRemoteDeviceConnected();
+  }
+
+  @Test
+  public void onConnectionStateChange_unrecognizedDevice_ignored() {
+    BluetoothGattServerCallback callback = setupGattServer();
+
+    callback.onConnectionStateChange(
+        testBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED);
+    callback.onConnectionStateChange(
+        unknownBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED);
+
+    // Connection callback is only invoked once.
+    verify(mockCallback).onRemoteDeviceConnected();
+  }
+
+  @Test
+  public void onConnectionStateChange_bondedUnrecognizedDevice_disconnect() {
+    BluetoothGattServerCallback callback = setupGattServer();
+    callback.onConnectionStateChange(
+        testBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED);
+
+    shadowOf(unknownBluetoothDevice).setBondState(BluetoothDevice.BOND_BONDED);
+
+    callback.onConnectionStateChange(
+        unknownBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED);
+
+    // Connection callback is only invoked once.
+    verify(mockCallback).onRemoteDeviceConnected();
+    verify(mockGattServer).cancelConnection(any());
   }
 
   @Test
@@ -169,8 +214,47 @@ public class OnDeviceBlePeripheralManagerTest {
     blePeripheralManager.disconnect();
 
     verify(mockGattServer).cancelConnection(testBluetoothDevice);
-    verify(mockCallback, never()).onRemoteDeviceDisconnected(testBluetoothDevice);
+    verify(mockCallback, never()).onRemoteDeviceDisconnected();
     verify(mockGattServer, never()).close();
+  }
+
+  @Test
+  public void disconnect_timeoutTriggersDisconnectCallback() {
+    BluetoothGattServerCallback callback = setupGattServer();
+
+    callback.onConnectionStateChange(
+        testBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED);
+
+    blePeripheralManager.disconnect();
+
+    verify(mockCallback, never()).onRemoteDeviceDisconnected();
+
+    // Advance clock by 2 seconds
+    shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS);
+
+    verify(mockCallback).onRemoteDeviceDisconnected();
+  }
+
+  @Test
+  public void disconnect_realCallbackBeforeTimeout_noDuplicateCallback() {
+    BluetoothGattServerCallback callback = setupGattServer();
+
+    callback.onConnectionStateChange(
+        testBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED);
+
+    blePeripheralManager.disconnect();
+
+    // Trigger real disconnect before timeout
+    callback.onConnectionStateChange(
+        testBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED);
+
+    verify(mockCallback).onRemoteDeviceDisconnected();
+
+    // Advance clock by 2 seconds
+    shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS);
+
+    // Verify it was not called again (total count should still be 1)
+    verify(mockCallback).onRemoteDeviceDisconnected();
   }
 
   @Test
@@ -202,7 +286,7 @@ public class OnDeviceBlePeripheralManagerTest {
         testBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED);
     callback.onNotificationSent(testBluetoothDevice, BluetoothGatt.GATT_SUCCESS);
 
-    verify(mockOnCharacteristicReadListener).onCharacteristicRead(testBluetoothDevice);
+    verify(mockOnCharacteristicReadListener).onCharacteristicRead();
   }
 
   @Test
@@ -215,7 +299,7 @@ public class OnDeviceBlePeripheralManagerTest {
         testBluetoothDevice, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED);
     callback.onNotificationSent(testBluetoothDevice, BluetoothGatt.GATT_SUCCESS);
 
-    verify(mockOnCharacteristicReadListener, never()).onCharacteristicRead(testBluetoothDevice);
+    verify(mockOnCharacteristicReadListener, never()).onCharacteristicRead();
   }
 
   @CanIgnoreReturnValue

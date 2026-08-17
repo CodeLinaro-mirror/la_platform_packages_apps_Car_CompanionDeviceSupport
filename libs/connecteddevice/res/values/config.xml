@@ -17,7 +17,7 @@
 
 <resources>
     <!-- Current version of the SDK -->
-    <string name="hu_companion_sdk_version" translatable="false">2.0.8</string>
+    <string name="hu_companion_sdk_version" translatable="false">2.1.0</string>
     <integer name="hu_companion_binder_version" translatable="false">2</integer>
     <!-- Mobile SDK of later version should be compatible with the HU SDK. -->
     <string name="compatible_min_mobile_version_android" translatable="false">1.0.0</string>
@@ -26,4 +26,18 @@
     <integer name="lock_screen_check_delay_in_second" translatable="false">2</integer>
     <!-- Beacon UUID. This value must match the beacon UUID used by the iOS device. -->
     <string name="beacon_uuid" translatable="false">9E5A96F4-7B9D-4AEE-BAEA-F295DE3C3581</string>
+
+    <!--
+      The allowlist below must match the <queries> list in
+      third_party/java_src/android_app/companiondevice/java/com/google/android/companiondevicesupport/AndroidManifest.xml
+    -->
+    <!-- LINT.IfChange(binder_client_allowlist) -->
+    <!-- Allowlist of packages that can bind to the companion service. -->
+    <string-array name="binder_client_allowlist" translatable="false">
+      <item>com.google.android.car.setupwizard</item>
+      <item>com.google.android.companion.ats.app</item>
+      <item>com.google.android.companiondevicesupport</item>
+      <item>com.google.android.gms</item>
+    </string-array>
+    <!-- LINT.ThenChange(//depot/google3/third_party/java_src/android_app/companiondevice/java/com/google/android/companiondevicesupport/AndroidManifest.xml:companion_device_queries) -->
 </resources>

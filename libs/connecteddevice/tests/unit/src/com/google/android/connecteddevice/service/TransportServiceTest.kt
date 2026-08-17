@@ -34,11 +34,6 @@ class TransportServiceTest {
   }
 
   @Test
-  fun initializeProtocols_ignoreUnavailableProtocols() {
-    assertThat(service.initializeProtocols(setOf(TransportProtocols.PROTOCOL_EAP))).isEmpty()
-  }
-
-  @Test
   fun onDestroy_cleansUpRegistry() {
     service.onDestroy()
 

@@ -51,7 +51,7 @@ class CompanionProtocolRegistryTest {
     whenever(mockMetaDataProvider.getMetaStringArray(eq(META_SUPPORTED_TRANSPORT_PROTOCOLS), any()))
       .thenReturn(arrayOf(TransportProtocols.PROTOCOL_BLE_PERIPHERAL))
     whenever(mockMetaDataProvider.getMetaStringArray(eq(META_SUPPORTED_OOB_CHANNELS), any()))
-      .thenReturn(arrayOf(TransportProtocols.PROTOCOL_EAP, TransportProtocols.PROTOCOL_SPP))
+      .thenReturn(arrayOf(TransportProtocols.PROTOCOL_SPP))
     registry = CompanionProtocolRegistry(context, mockMetaDataProvider, this::initializeProtocols)
     bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
   }
@@ -67,10 +67,10 @@ class CompanionProtocolRegistryTest {
     bluetoothManager.adapter.enable()
     context.boundService?.onServiceConnected(
       ComponentName("test.path", "test.path"),
-      delegate.asBinder()
+      delegate.asBinder(),
     )
     assertThat(delegate.protocols).hasSize(1)
-    assertThat(delegate.oobProtocols).hasSize(2)
+    assertThat(delegate.oobProtocols).hasSize(1)
   }
 
   @Test
@@ -79,7 +79,7 @@ class CompanionProtocolRegistryTest {
     bluetoothManager.adapter.disable()
     context.boundService?.onServiceConnected(
       ComponentName("test.path", "test.path"),
-      delegate.asBinder()
+      delegate.asBinder(),
     )
     assertThat(delegate.protocols).isEmpty()
     assertThat(delegate.oobProtocols).isEmpty()
@@ -97,11 +97,11 @@ class CompanionProtocolRegistryTest {
     bluetoothManager.adapter.enable()
     context.boundService?.onServiceConnected(
       ComponentName("test.path", "test.path"),
-      delegate.asBinder()
+      delegate.asBinder(),
     )
     issueBluetoothChangedBroadcast(BluetoothAdapter.STATE_ON)
     assertThat(delegate.protocols).hasSize(1)
-    assertThat(delegate.oobProtocols).hasSize(2)
+    assertThat(delegate.oobProtocols).hasSize(1)
   }
 
   @Test
@@ -110,7 +110,7 @@ class CompanionProtocolRegistryTest {
     bluetoothManager.adapter.enable()
     context.boundService?.onServiceConnected(
       ComponentName("test.path", "test.path"),
-      delegate.asBinder()
+      delegate.asBinder(),
     )
     issueBluetoothChangedBroadcast(BluetoothAdapter.STATE_OFF)
     assertThat(delegate.protocols).isEmpty()
@@ -123,11 +123,11 @@ class CompanionProtocolRegistryTest {
     bluetoothManager.adapter.enable()
     context.boundService?.onServiceConnected(
       ComponentName("test.path", "test.path"),
-      delegate.asBinder()
+      delegate.asBinder(),
     )
     issueBluetoothChangedBroadcast(BluetoothAdapter.STATE_ON)
     assertThat(delegate.protocols).hasSize(1)
-    assertThat(delegate.oobProtocols).hasSize(2)
+    assertThat(delegate.oobProtocols).hasSize(1)
   }
 
   @Test
@@ -136,7 +136,7 @@ class CompanionProtocolRegistryTest {
     bluetoothManager.adapter.enable()
     context.boundService?.onServiceConnected(
       ComponentName("test.path", "test.path"),
-      delegate.asBinder()
+      delegate.asBinder(),
     )
     registry.cleanUp()
     assertThat(delegate.protocols).isEmpty()
@@ -178,6 +178,7 @@ private open class FakeContext(val mockPackageManager: PackageManager) :
   override fun unbindService(conn: ServiceConnection) {
     boundService = null
   }
+
   override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter?): Intent? {
     this.receiver = receiver
     return super.registerReceiver(receiver, filter)

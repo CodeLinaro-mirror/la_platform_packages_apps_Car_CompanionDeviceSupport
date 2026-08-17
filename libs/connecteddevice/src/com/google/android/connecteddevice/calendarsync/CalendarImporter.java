@@ -242,7 +242,7 @@ class CalendarImporter {
       case TENTATIVE:
         return CalendarContract.Attendees.ATTENDEE_STATUS_TENTATIVE;
       default:
-        loge(TAG, "Cannot match attendee status " + status.name(), null);
+        loge(TAG, "Cannot match attendee status %s", status.name());
         return CalendarContract.Attendees.ATTENDEE_STATUS_NONE;
     }
   }
@@ -259,7 +259,7 @@ class CalendarImporter {
       case RESOURCE:
         return CalendarContract.Attendees.TYPE_RESOURCE;
       default:
-        loge(TAG, "Cannot match attendee type " + type.name(), null);
+        loge(TAG, "Cannot match attendee type %s", type.name());
         return CalendarContract.Attendees.TYPE_NONE;
     }
   }

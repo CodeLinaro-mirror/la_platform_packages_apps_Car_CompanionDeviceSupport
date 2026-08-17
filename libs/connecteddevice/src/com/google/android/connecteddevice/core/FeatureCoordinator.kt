@@ -15,8 +15,13 @@
  */
 package com.google.android.connecteddevice.core
 
+import android.content.Context
+import android.os.Binder
+import android.os.IBinder
 import android.os.IInterface
+import android.os.Parcel
 import android.os.ParcelUuid
+import android.os.RemoteException
 import androidx.annotation.GuardedBy
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.LifecycleOwner
@@ -44,6 +49,7 @@ import com.google.android.connecteddevice.util.AidlThreadSafeCallbacks
 import com.google.android.connecteddevice.util.ByteUtils
 import com.google.android.connecteddevice.util.SafeLog.logd
 import com.google.android.connecteddevice.util.SafeLog.loge
+import com.google.android.connecteddevice.util.SafeLog.logi
 import com.google.android.connecteddevice.util.SafeLog.logw
 import com.google.protobuf.ByteString
 import com.google.protobuf.InvalidProtocolBufferException
@@ -60,7 +66,9 @@ import kotlinx.coroutines.launch
 class FeatureCoordinator
 @JvmOverloads
 constructor(
+  private val context: Context,
   private val lifecycleOwner: LifecycleOwner,
+  private val binderAllowlist: Array<String>,
   private val controller: DeviceController,
   private val storage: ConnectedDeviceStorage,
   private val systemQueryCache: SystemQueryCache = SystemQueryCache.create(),
@@ -86,6 +94,10 @@ constructor(
   @GuardedBy("lock")
   private val safeDeviceCallbacks: MutableMap<String, MutableMap<ParcelUuid, ISafeDeviceCallback>> =
     ConcurrentHashMap()
+
+  @GuardedBy("lock") private val deathRecipients = HashMap<IBinder, IBinder.DeathRecipient>()
+
+  @GuardedBy("lock") private val callbackPackages = HashMap<IBinder, String>()
   // Recipient ids that received multiple callback registrations indicate that the recipient id
   // has been compromised. Another party now has access the messages intended for that recipient.
   // As a safeguard, that recipient id will be added to this list and blocked from further
@@ -108,6 +120,17 @@ constructor(
    */
   public val safeFeatureCoordinator =
     object : ISafeFeatureCoordinator.Stub() {
+
+      // Validates all incoming calls by checking the caller package name against an allowlist.
+      // Throws SecurityException if the caller is not in the allowlist.
+      // This method handles calls from FeatureConnector.
+      override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+        if (!validateCallerInAllowlist(context, binderAllowlist)) {
+          throw SecurityException("SafeFeatureCoordinator: Caller is not allowlisted.")
+        }
+
+        return super.onTransact(code, data, reply, flags)
+      }
 
       // Retrieves Connected Devices for Driver
       override fun getConnectedDevices(): List<String> =
@@ -134,8 +157,9 @@ constructor(
             /* hasSecureChannel= */ false,
           )
 
-        val success =
-          lock.withLock { registerDeviceCallbackLocked(connectedDevice, recipientId, callback) }
+        val success = lock.withLock {
+          registerDeviceCallbackLocked(connectedDevice, recipientId, callback)
+        }
         if (!success) {
           loge(
             TAG,
@@ -240,8 +264,14 @@ constructor(
     }
 
   init {
+    require(binderAllowlist.none { it.isNullOrEmpty() }) {
+      "$binderAllowlist must not contain empty package name."
+    }
     controller.registerCallback(createDeviceControllerCallback(), callbackExecutor)
     storage.registerAssociatedDeviceCallback(createStorageAssociatedDeviceCallback())
+
+    val callerAllowlistString = binderAllowlist.joinToString(", ")
+    logi(TAG, "Allowlist: $callerAllowlistString")
   }
 
   /** Initiate connections with all enabled [AssociatedDevice]s. */
@@ -254,9 +284,17 @@ constructor(
   fun reset() {
     logd(TAG, "Resetting coordinator.")
     lock.withLock {
+      for (callback in deviceCallbacks.values.flatMap { it.values }) {
+        unlinkDeathRecipient(callback)
+      }
+      for (callback in safeDeviceCallbacks.values.flatMap { it.values }) {
+        unlinkDeathRecipient(callback)
+      }
       deviceCallbacks.clear()
       safeDeviceCallbacks.clear()
       blockedRecipients.clear()
+      deathRecipients.clear()
+      callbackPackages.clear()
     }
     controller.reset()
     recipientMissedMessages.clear()
@@ -271,6 +309,17 @@ constructor(
         removeAssociatedDevice(deviceId)
       }
     }
+  }
+
+  // Validates all incoming calls by checking the caller package name against an allowlist.
+  // Throws SecurityException if the caller is not in the allowlist.
+  // This method handles calls from CompanionConnector.
+  override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+    if (!validateCallerInAllowlist(context, binderAllowlist)) {
+      throw SecurityException("FeatureCoordinator: Caller is not allowlisted.")
+    }
+
+    return super.onTransact(code, data, reply, flags)
   }
 
   override fun getConnectedDevicesForDriver(): List<ConnectedDevice> =
@@ -304,8 +353,9 @@ constructor(
     recipientId: ParcelUuid,
     callback: IDeviceCallback,
   ) {
-    val registrationSuccessful =
-      lock.withLock { registerDeviceCallbackLocked(connectedDevice, recipientId, callback) }
+    val registrationSuccessful = lock.withLock {
+      registerDeviceCallbackLocked(connectedDevice, recipientId, callback)
+    }
 
     if (registrationSuccessful) {
       notifyOfMissedMessages(connectedDevice, recipientId, callback)
@@ -358,29 +408,57 @@ constructor(
       deviceCallbacks[connectedDevice.deviceId]?.get(recipientId)
         ?: safeDeviceCallbacks[connectedDevice.deviceId]?.get(recipientId)
 
-    // Device already has a callback registered with this recipient UUID. For the
-    // protection of the user, this UUID is now deny listed from future subscriptions
-    // and the original subscription is notified and removed.
+    val currentPackage = getCallingPackageName() ?: ""
     if (previousCallback != null) {
-      logd(TAG, "A callback already existed for recipient $recipientId. Block the recipient.")
-      blockedRecipients.add(recipientId)
-      recipientCallbacks.remove(recipientId)
-      when (previousCallback) {
-        is IDeviceCallback ->
-          callbackExecutor.execute {
-            previousCallback.onDeviceError(
-              connectedDevice,
-              DEVICE_ERROR_INSECURE_RECIPIENT_ID_DETECTED,
-            )
-          }
-        is ISafeDeviceCallback ->
-          callbackExecutor.execute {
-            previousCallback.onDeviceError(
-              connectedDevice.deviceId,
-              DEVICE_ERROR_INSECURE_RECIPIENT_ID_DETECTED,
-            )
-          }
+      val previousPackage = callbackPackages[previousCallback.asBinder()]
+      if (previousPackage != null && previousPackage == currentPackage) {
+        logi(
+          TAG,
+          "Re-registration from the same package $currentPackage. Evicting previous callback.",
+        )
+        unlinkDeathRecipient(previousCallback)
+        recipientCallbacks.remove(recipientId)
+      } else {
+        logd(
+          TAG,
+          "A callback already existed for recipient $recipientId from package $previousPackage. " +
+            "Block the recipient. New caller: $currentPackage",
+        )
+        blockedRecipients.add(recipientId)
+        recipientCallbacks.remove(recipientId)
+        unlinkDeathRecipient(previousCallback)
+        when (previousCallback) {
+          is IDeviceCallback ->
+            callbackExecutor.execute {
+              try {
+                previousCallback.onDeviceError(
+                  connectedDevice,
+                  DEVICE_ERROR_INSECURE_RECIPIENT_ID_DETECTED,
+                )
+              } catch (e: RemoteException) {
+                logw(TAG, "Failed to notify previous callback of duplicate registration.", e)
+              }
+            }
+          is ISafeDeviceCallback ->
+            callbackExecutor.execute {
+              try {
+                previousCallback.onDeviceError(
+                  connectedDevice.deviceId,
+                  DEVICE_ERROR_INSECURE_RECIPIENT_ID_DETECTED,
+                )
+              } catch (e: RemoteException) {
+                logw(TAG, "Failed to notify previous safe callback of duplicate registration.", e)
+              }
+            }
+        }
+        return false
       }
+    }
+
+    val isSafe = callback is ISafeDeviceCallback
+    if (
+      !linkDeathRecipient(connectedDevice.deviceId, recipientId, callback, isSafe, currentPackage)
+    ) {
       return false
     }
 
@@ -494,6 +572,7 @@ constructor(
         return
       }
     }
+    unlinkDeathRecipient(callback)
 
     logd(TAG, "Device callback unregistered on device ${deviceId} for recipient " + "$recipientId.")
   }
@@ -738,14 +817,12 @@ constructor(
 
     logd(TAG, "Received a new message for ${message.recipient} from ${connectedDevice.deviceId}.")
 
-    val callback =
-      lock.withLock {
-        deviceCallbacks[connectedDevice.deviceId]?.get(ParcelUuid(message.recipient))
-      }
-    val safeCallback =
-      lock.withLock {
-        safeDeviceCallbacks[connectedDevice.deviceId]?.get(ParcelUuid(message.recipient))
-      }
+    val callback = lock.withLock {
+      deviceCallbacks[connectedDevice.deviceId]?.get(ParcelUuid(message.recipient))
+    }
+    val safeCallback = lock.withLock {
+      safeDeviceCallbacks[connectedDevice.deviceId]?.get(ParcelUuid(message.recipient))
+    }
 
     if (callback == null && safeCallback == null) {
       logd(TAG, "Recipient has not registered a callback yet. Saving missed message.")
@@ -810,9 +887,95 @@ constructor(
       }
     }
 
+  private fun getCallingPackageName(): String? {
+    val callingUid = Binder.getCallingUid()
+    val packages = context.packageManager.getPackagesForUid(callingUid)
+    return packages?.firstOrNull()
+  }
+
+  private fun linkDeathRecipient(
+    deviceId: String,
+    recipientId: ParcelUuid,
+    callback: IInterface,
+    isSafe: Boolean,
+    callingPackage: String,
+  ): Boolean {
+    val binder = callback.asBinder()
+    val deathRecipient =
+      object : IBinder.DeathRecipient {
+        override fun binderDied() {
+          logw(TAG, "Binder died for device $deviceId, recipient $recipientId. Unregistering.")
+          lock.withLock {
+            if (isSafe) {
+              safeDeviceCallbacks[deviceId]?.remove(recipientId)
+            } else {
+              deviceCallbacks[deviceId]?.remove(recipientId)
+            }
+            deathRecipients.remove(binder)
+            callbackPackages.remove(binder)
+          }
+          try {
+            binder.unlinkToDeath(this, 0)
+          } catch (e: NoSuchElementException) {
+            // Ignore
+          }
+        }
+      }
+    try {
+      binder.linkToDeath(deathRecipient, 0)
+    } catch (e: RemoteException) {
+      logw(TAG, "Failed to link to death for callback. Binder is probably already dead.")
+      return false
+    }
+    lock.withLock {
+      deathRecipients[binder] = deathRecipient
+      callbackPackages[binder] = callingPackage
+    }
+    return true
+  }
+
+  private fun unlinkDeathRecipient(callback: IInterface) {
+    val binder = callback.asBinder()
+    lock.withLock {
+      val deathRecipient = deathRecipients.remove(binder)
+      if (deathRecipient != null) {
+        try {
+          binder.unlinkToDeath(deathRecipient, 0)
+        } catch (e: NoSuchElementException) {
+          // Ignore
+        }
+      }
+      callbackPackages.remove(binder)
+    }
+  }
+
   companion object {
     private const val TAG = "FeatureCoordinator"
 
     @VisibleForTesting internal const val DEVICE_NAME_LENGTH = 2
+
+    /**
+     * Returns if the caller is in the allowlist.
+     *
+     * This method should be called from a thread that is currently executing a transaction. Please
+     * see [Binder#getCallingUid()].
+     */
+    private fun validateCallerInAllowlist(context: Context, allowlist: Array<String>): Boolean {
+      val callingUid = getCallingUid()
+
+      val uidPackages =
+        context.packageManager.getPackagesForUid(callingUid)?.toList() ?: emptyList()
+
+      if (uidPackages.isEmpty()) {
+        loge(TAG, "callingUid=$callingUid is not assigned to any packages.")
+        return false
+      }
+
+      val allowed = uidPackages.any { allowlist.contains(it) }
+      if (!allowed) {
+        logi(TAG, "Rejecting uid $callingUid with packages: [${uidPackages.joinToString(", ")}]")
+      }
+      return allowed
+    }
   }
 }

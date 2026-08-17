@@ -256,13 +256,15 @@ public abstract class AssociationBaseActivity extends FragmentActivity {
                   break;
                 case COMPLETED:
                   model.resetAssociationState();
-                  runOnUiThread(
-                      () ->
-                          Toast.makeText(
-                                  this,
-                                  getString(R.string.continue_setup_toast_text),
-                                  Toast.LENGTH_SHORT)
-                              .show());
+                  if (isStartedForSetupProfile) {
+                    runOnUiThread(
+                        () ->
+                            Toast.makeText(
+                                    this,
+                                    getString(R.string.continue_setup_toast_text),
+                                    Toast.LENGTH_SHORT)
+                                .show());
+                  }
                   break;
                 case ERROR:
                   runOnUiThread(this::showAssociationErrorFragment);

@@ -17,7 +17,6 @@
 package com.google.android.connecteddevice.transport.proxy;
 
 import static com.google.common.truth.Truth.assertThat;
-import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -143,31 +142,14 @@ public final class ProxyBlePeripheralManagerTest {
   }
 
   @Test
-  public void onRemoteDeviceConnected_notfiesCallback() {
+  public void onRemoteDeviceConnected_notifiesCallback() {
     BluetoothDevice device = adapter.getRemoteDevice("00:11:22:33:AA:BB");
     manager.messageReaderCallback.onRemoteDeviceConnected(device);
 
-    verify(mockCallback).onRemoteDeviceConnected(eq(device));
+    verify(mockCallback).onRemoteDeviceConnected();
   }
 
-  @Test
-  public void notifyCharacteristicChanged_deviceDoesNotMatch_ignored()
-      throws InvalidProtocolBufferException {
-    // First connect to a device.
-    BluetoothDevice connectedDevice = adapter.getRemoteDevice("00:11:22:33:AA:BB");
-    BluetoothDevice unknownDevice = adapter.getRemoteDevice("AA:BB:00:11:22:33");
-    manager.messageReaderCallback.onRemoteDeviceConnected(connectedDevice);
 
-    BluetoothGattCharacteristic characteristic =
-        new BluetoothGattCharacteristic(
-            UUID.fromString("a2ee234c-fb4e-48ff-b95a-5eb6ec1e6533"),
-            /* properties= */ 0,
-            /* permissions= */ 0);
-    manager.notifyCharacteristicChanged(unknownDevice, characteristic, /* confirm= */ true);
-
-    List<BlePeripheralMessageParcel> parcels = readMessageParcels(outputStream.toByteArray());
-    assertThat(parcels).isEmpty();
-  }
 
   @Test
   public void notifyCharacteristicChanged_sendsMessage() throws InvalidProtocolBufferException {
@@ -183,7 +165,7 @@ public final class ProxyBlePeripheralManagerTest {
             UUID.fromString("a2ee234c-fb4e-48ff-b95a-5eb6ec1e6533"),
             /* properties= */ 0,
             /* permissions= */ 0);
-    manager.notifyCharacteristicChanged(connectedDevice, characteristic, /* confirm= */ true);
+    manager.notifyCharacteristicChanged(characteristic, /* confirm= */ true);
 
     List<BlePeripheralMessageParcel> parcels = readMessageParcels(outputStream.toByteArray());
     // First 3 messages came from start advertising.

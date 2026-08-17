@@ -32,11 +32,13 @@ class OobRunnerTest {
   private val testProtocolName = "testProtocolName"
   private val testConnectionProtocol = mockToBeAlive<IConnectionProtocol>()
   private val testProtocolDelegate = ProtocolDelegate()
+  private lateinit var mockChannel: TransportOobChannel
   private lateinit var oobRunner: OobRunner
 
   @Before
   fun setUp() {
-    oobRunner = OobRunner(testProtocolDelegate, testProtocolName)
+    mockChannel = TransportOobChannel(testProtocolDelegate, testProtocolName)
+    oobRunner = OobRunner(mockChannel)
   }
 
   @Test
@@ -70,12 +72,6 @@ class OobRunnerTest {
   }
 
   @Test
-  fun generateOobData_algorithmNotSupported_throwException() {
-    val oobRunner = OobRunner(testProtocolDelegate, testProtocolName, keyAlgorithm = "UNKNOWN")
-    assertThrows(IllegalStateException::class.java) { oobRunner.sendOobData() }
-  }
-
-  @Test
   fun generateOobData_keyAndNoncesAreNonNullAndOobDataIsSetCorrectly() {
     val oobData = oobRunner.sendOobData()
     assertThat(oobRunner.encryptionKey).isNotNull()
@@ -83,11 +79,10 @@ class OobRunnerTest {
     assertThat(oobRunner.mobileIv).isNotNull()
     assertThat(oobRunner.ihuIv).isNotEqualTo(oobRunner.mobileIv)
     assertThat(oobData)
-      .isEqualTo(OobData(oobRunner.encryptionKey!!.encoded, oobRunner.ihuIv, oobRunner.mobileIv))
+      .isEqualTo(OobData(oobRunner.encryptionKey!!.encoded!!, oobRunner.ihuIv, oobRunner.mobileIv))
   }
 
   @Test
-  @Throws(Exception::class)
   fun serverEncryptAndClientDecrypt() {
     val testMessage = "testMessage".toByteArray()
     oobRunner.sendOobData()
@@ -100,7 +95,6 @@ class OobRunnerTest {
   }
 
   @Test
-  @Throws(Exception::class)
   fun encryptAndDecryptWithDifferentNonces_throwsException() {
     val testMessage = "testMessage".toByteArray()
     oobRunner.sendOobData()
@@ -131,6 +125,7 @@ class OobRunnerTest {
     oobRunner.ihuIv = oobRunner.mobileIv
     oobRunner.mobileIv = encryptionIv
   }
+
   private open class TestOobChannel : OobChannel {
     var oobDataExchangeResult = false
     var isInterrupted = false
