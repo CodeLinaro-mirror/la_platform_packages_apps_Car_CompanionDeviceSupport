@@ -309,6 +309,11 @@ public class AssociatedDeviceViewModel extends AndroidViewModel {
   }
 
   private void startAssociationInternal() {
+    AssociationState state = associationState.getValue();
+    if (state == AssociationState.STARTING || state == AssociationState.STARTED) {
+      logd(TAG, "Association is already in progress, ignoring start request.");
+      return;
+    }
     associationState.postValue(AssociationState.PENDING);
     if (bluetoothAdapter == null || !bluetoothAdapter.isEnabled()) {
       return;
@@ -440,7 +445,6 @@ public class AssociatedDeviceViewModel extends AndroidViewModel {
         public void onConnected() {
           logd(TAG, "Connected to platform.");
           handler.removeCallbacks(connectTimeoutRunnable);
-          isServiceConnected.postValue(true);
 
           if (isPassengerEnabled) {
             connector.retrieveAssociatedDevices(associatedDevicesRetrievedListener);
@@ -461,8 +465,8 @@ public class AssociatedDeviceViewModel extends AndroidViewModel {
         @Override
         public void onAssociatedDeviceAdded(@NonNull AssociatedDevice device) {
           logd(TAG, "Associated device has been added: " + device.getId());
-          resetAssociationState();
           addOrUpdateAssociatedDevice(device);
+          resetAssociationState();
         }
 
         @Override
@@ -548,6 +552,9 @@ public class AssociatedDeviceViewModel extends AndroidViewModel {
         @Override
         public void onAssociatedDevicesRetrieved(List<AssociatedDevice> devices) {
           setAssociatedDevices(devices);
+          // Mark the service as connected only after associated devices are populated so observers
+          // reacting to connection state do not treat an unpopulated list as empty.
+          isServiceConnected.postValue(true);
         }
       };
 

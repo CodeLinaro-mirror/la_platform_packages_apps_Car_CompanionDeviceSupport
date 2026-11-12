@@ -44,7 +44,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
@@ -1538,7 +1540,7 @@ class CompanionConnectorTest {
       .onServiceConnected(ComponentName(PACKAGE_NAME, FG_NAME), foregroundBinder)
 
     assertThat(connectorForeground.featureCoordinatorStatusNotifier).isNotNull()
-    assertThat(connectorBackground.registeredListeners.size).isEqualTo(1)
+    assertThat(connectorBackground.getRegisteredListenersForTesting().size).isEqualTo(1)
     assertThat(connectorForeground.featureCoordinator).isEqualTo(mockFeatureCoordinator)
   }
 
@@ -1548,7 +1550,7 @@ class CompanionConnectorTest {
     val connector =
       CompanionConnector(context, isForegroundProcess = false).apply {
         featureCoordinatorListener = mockFeatureCoordinatorListener
-        registeredListeners = mutableListOf(mockFeatureCoordinatorListener)
+        setRegisteredListenersForTesting(listOf(mockFeatureCoordinatorListener))
       }
 
     connector.connect()
@@ -1594,7 +1596,7 @@ class CompanionConnectorTest {
       .firstOrNull()!!
       .onServiceDisconnected(ComponentName(PACKAGE_NAME, FG_NAME))
 
-    assertThat(connectorBackground.registeredListeners.size).isEqualTo(0)
+    assertThat(connectorBackground.getRegisteredListenersForTesting().size).isEqualTo(0)
   }
 
   @Test
@@ -1605,7 +1607,9 @@ class CompanionConnectorTest {
     val mockListenerAlive = mockToBeAlive<IFeatureCoordinatorListener.Stub>()
     val connector =
       CompanionConnector(context, isForegroundProcess = false).apply {
-        registeredListeners = mutableListOf(mockListenerDeadA, mockListenerDeadB, mockListenerAlive)
+        setRegisteredListenersForTesting(
+          listOf(mockListenerDeadA, mockListenerDeadB, mockListenerAlive)
+        )
       }
 
     connector.connect()
@@ -1613,8 +1617,8 @@ class CompanionConnectorTest {
       .firstOrNull()!!
       .onServiceConnected(ComponentName(PACKAGE_NAME, BG_NAME), mockFeatureCoordinator.asBinder())
 
-    assertThat(connector.registeredListeners.size).isEqualTo(1)
-    assertThat(connector.registeredListeners.firstOrNull()).isEqualTo(mockListenerAlive)
+    assertThat(connector.getRegisteredListenersForTesting().size).isEqualTo(1)
+    assertThat(connector.getRegisteredListenersForTesting().firstOrNull()).isEqualTo(mockListenerAlive)
   }
 
   @Test
@@ -1899,6 +1903,122 @@ class CompanionConnectorTest {
 
     // Assert
     runBlocking { assertThat(deferred.await()).isTrue() }
+  }
+
+  @Test
+  fun connect_registersDeviceCallbackBeforeNotifyingSecureChannelEstablished() {
+    val device = createConnectedDevice(hasSecureChannel = true)
+    whenever(mockFeatureCoordinator.connectedDevicesForDriver).thenReturn(listOf(device))
+
+    defaultConnector.connect()
+
+    val order = inOrder(mockFeatureCoordinator, mockCallback)
+    order
+      .verify(mockFeatureCoordinator)
+      .registerDeviceCallback(eq(device), eq(defaultConnector.featureId), any())
+    order.verify(mockCallback).onDeviceConnected(device)
+    order.verify(mockCallback).onSecureChannelEstablished(device)
+  }
+
+  @Test
+  fun onDeviceConnected_registersDeviceCallbackBeforeNotifyingSecureChannelEstablished() {
+    val device = createConnectedDevice(hasSecureChannel = true)
+    defaultConnector.connect()
+
+    argumentCaptor<IConnectionCallback> {
+      verify(mockFeatureCoordinator).registerDriverConnectionCallback(capture())
+      firstValue.onDeviceConnected(device)
+    }
+
+    val order = inOrder(mockFeatureCoordinator, mockCallback)
+    order
+      .verify(mockFeatureCoordinator)
+      .registerDeviceCallback(eq(device), eq(defaultConnector.featureId), any())
+    order.verify(mockCallback).onDeviceConnected(device)
+    order.verify(mockCallback).onSecureChannelEstablished(device)
+  }
+
+  @Test
+  fun isFeatureSupported_immediateCachedResponseDuringSendMessage_featureSupported() = runBlocking {
+    val device = createConnectedDevice(hasSecureChannel = true)
+    whenever(mockFeatureCoordinator.connectedDevicesForDriver).thenReturn(listOf(device))
+    whenever(mockFeatureCoordinator.allConnectedDevices).thenReturn(listOf(device))
+    defaultConnector.connect()
+    val callbackCaptor =
+      argumentCaptor<IDeviceCallback> {
+        verify(mockFeatureCoordinator)
+          .registerDeviceCallback(eq(device), eq(defaultConnector.featureId), capture())
+      }
+
+    doAnswer { invocation ->
+        val sentMessage = invocation.getArgument<DeviceMessage>(1)
+        val query = Query.parseFrom(sentMessage.message, ExtensionRegistryLite.getEmptyRegistry())
+        val status =
+          FeatureSupportStatus.newBuilder()
+            .setFeatureId(defaultConnector.featureId!!.uuid.toString())
+            .setIsSupported(true)
+            .build()
+        val supportResponse = FeatureSupportResponse.newBuilder().addStatuses(status).build()
+        val queryResponse =
+          QueryResponse.newBuilder()
+            .setQueryId(query.id)
+            .setSuccess(true)
+            .setResponse(ByteString.copyFrom(supportResponse.toByteArray()))
+            .build()
+        val responseMessage =
+          DeviceMessage.createOutgoingMessage(
+            defaultConnector.featureId?.uuid,
+            /* isMessageEncrypted= */ true,
+            DeviceMessage.OperationType.QUERY_RESPONSE,
+            queryResponse.toByteArray(),
+          )
+        callbackCaptor.firstValue.onMessageReceived(device, responseMessage)
+        null
+      }
+      .whenever(mockFeatureCoordinator)
+      .sendMessage(eq(device), any())
+
+    assertThat(defaultConnector.isFeatureSupported(device)).isTrue()
+  }
+
+  @Test
+  fun sendQuery_remoteExceptionRemovesPendingCallback() {
+    val device = createConnectedDevice(hasSecureChannel = true)
+    whenever(mockFeatureCoordinator.connectedDevicesForDriver).thenReturn(listOf(device))
+    whenever(mockFeatureCoordinator.allConnectedDevices).thenReturn(listOf(device))
+    whenever(mockFeatureCoordinator.sendMessage(any(), any())).thenThrow(RemoteException())
+    defaultConnector.connect()
+    val callbackCaptor =
+      argumentCaptor<IDeviceCallback> {
+        verify(mockFeatureCoordinator)
+          .registerDeviceCallback(eq(device), eq(defaultConnector.featureId), capture())
+      }
+    val callback = mock<Connector.QueryCallback>()
+
+    defaultConnector.sendQuerySecurely(
+      device.deviceId,
+      ByteUtils.randomBytes(10),
+      parameters = null,
+      callback = callback,
+    )
+    val strayResponse =
+      QueryResponse.newBuilder()
+        .setQueryId(0)
+        .setSuccess(true)
+        .setResponse(ByteString.copyFrom(ByteUtils.randomBytes(4)))
+        .build()
+    val responseMessage =
+      DeviceMessage.createOutgoingMessage(
+        defaultConnector.featureId?.uuid,
+        /* isMessageEncrypted= */ true,
+        DeviceMessage.OperationType.QUERY_RESPONSE,
+        strayResponse.toByteArray(),
+      )
+    callbackCaptor.firstValue.onMessageReceived(device, responseMessage)
+
+    verify(callback).onQueryFailedToSend(isTransient = false)
+    verify(callback, never()).onSuccess(any())
+    verify(callback, never()).onError(any())
   }
 
   private fun setQueryIntentServicesAnswer(answer: Answer<List<ResolveInfo>>) {

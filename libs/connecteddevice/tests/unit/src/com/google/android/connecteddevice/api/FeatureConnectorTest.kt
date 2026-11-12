@@ -464,6 +464,54 @@ class FeatureConnectorTest {
   }
 
   @Test
+  fun sendQuery_registersCallbackBeforeSendingMessage() {
+    setQueryIntentServicesAnswer(defaultServiceAnswer)
+    mockPlatformVersion = 1
+    val connector = versionOneConnector
+    connector.connect(mockCallback)
+    val queryCallback = mock<SafeConnector.QueryCallback>()
+    var callbackPresentDuringSend = false
+    val proxy =
+      object : TestCompanionApiProxy(defaultReturnValue = true, listOf(testDeviceId)) {
+        override fun sendMessage(deviceId: String, message: ByteArray): Boolean {
+          callbackPresentDuringSend = queryCallbacks.containsValue(queryCallback)
+          return true
+        }
+      }
+    connector.coordinatorProxy = proxy
+
+    connector.sendQuery(
+      testDeviceId,
+      ByteUtils.randomBytes(10),
+      ByteUtils.randomBytes(10),
+      queryCallback,
+    )
+
+    assertThat(callbackPresentDuringSend).isTrue()
+  }
+
+  @Test
+  fun sendQuery_onQueryFailedToSend_removesCallbackWhenSendMessageFails() {
+    setQueryIntentServicesAnswer(defaultServiceAnswer)
+    mockPlatformVersion = 1
+    val connector = versionOneConnector
+    connector.connect(mockCallback)
+    val failingProxy = TestCompanionApiProxy(defaultReturnValue = false, listOf(testDeviceId))
+    connector.coordinatorProxy = failingProxy
+    val queryCallback = mock<SafeConnector.QueryCallback>()
+
+    connector.sendQuery(
+      testDeviceId,
+      ByteUtils.randomBytes(10),
+      ByteUtils.randomBytes(10),
+      queryCallback,
+    )
+
+    verify(queryCallback).onQueryFailedToSend(isTransient = false)
+    assertThat(failingProxy.queryCallbacks).isEmpty()
+  }
+
+  @Test
   fun sendQuery_onQueryFailedToSend_invokedOnNullProxy() {
     setQueryIntentServicesAnswer(defaultServiceAnswer)
     mockPlatformVersion = 1

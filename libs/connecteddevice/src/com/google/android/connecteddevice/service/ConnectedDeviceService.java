@@ -159,7 +159,6 @@ public final class ConnectedDeviceService extends TrunkService {
             deviceController,
             storage,
             loggingManager);
-    logd(TAG, "Wrapping FeatureCoordinator in legacy binders for backwards compatibility.");
   }
 
   private void populateFeatures() {

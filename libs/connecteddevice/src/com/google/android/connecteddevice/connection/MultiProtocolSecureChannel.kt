@@ -245,7 +245,8 @@ open class MultiProtocolSecureChannel(
 
   /** Communicate with other components that the visual verification code is available. */
   protected fun invokeVerificationCodeListener() {
-    if (showVerificationCodeListener == null) {
+    val listener = showVerificationCodeListener
+    if (listener == null) {
       loge(
         TAG,
         "No verification code callback has been set. Unable to display verification code " +
@@ -261,8 +262,8 @@ open class MultiProtocolSecureChannel(
       return
     }
 
-    logd(TAG, "Notify pairing code available: $code")
-    showVerificationCodeListener!!.showVerificationCode(code)
+    logd(TAG, "Notify pairing code available.")
+    listener.showVerificationCode(code)
   }
 
   @Throws(HandshakeException::class)
@@ -596,6 +597,14 @@ open class MultiProtocolSecureChannel(
       logd(TAG, "Incoming message was not compressed. No further action necessary.")
       return true
     }
+    if (originalMessageSize <= 0 || originalMessageSize > MAX_DECOMPRESSED_MESSAGE_SIZE) {
+      notifyCallback { it.onMessageReceivedError(MessageError.MESSAGE_ERROR_DECOMPRESSION_FAILURE) }
+      loge(
+        TAG,
+        "Original message size $originalMessageSize is out of bounds. Ignoring message.",
+      )
+      return false
+    }
     inflater.reset()
     inflater.setInput(message)
     val decompressedMessage = ByteArray(originalMessageSize)
@@ -653,5 +662,12 @@ open class MultiProtocolSecureChannel(
 
   companion object {
     private const val TAG = "MultiProtocolSecureChannel"
+
+    /**
+     * Upper bound (10 MiB) on decompressed message size to prevent [OutOfMemoryError] from
+     * untrusted or corrupted `originalMessageSize` headers while accommodating large companion
+     * payloads such as exported `.aalog` log archives and calendar sync batches.
+     */
+    @VisibleForTesting internal const val MAX_DECOMPRESSED_MESSAGE_SIZE = 10 * 1024 * 1024
   }
 }

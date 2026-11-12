@@ -321,11 +321,12 @@ class FeatureConnector(
       builder.parameters = ByteString.copyFrom(parameters)
     }
     logd("Sending secure query with id $id.")
+    coordinatorProxy.queryCallbacks[id] = queryCallback
     if (!coordinatorProxy.sendMessage(deviceId, builder.build().toByteArray())) {
       loge("Error while sending query.")
+      coordinatorProxy.queryCallbacks.remove(id)
       queryCallback.onQueryFailedToSend(isTransient = false)
     }
-    coordinatorProxy.queryCallbacks[id] = queryCallback
   }
 
   override fun respondToQuery(

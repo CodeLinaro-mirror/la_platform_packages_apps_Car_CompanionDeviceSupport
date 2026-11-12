@@ -111,8 +111,8 @@ constructor(
       override fun onRemoteDeviceDisconnected() {
         logd(TAG, "Remote device disconnected.")
 
-        val currentProtocolId = protocolId
-        if (currentProtocolId == null) {
+        val disconnectedProtocolId = protocolId
+        if (disconnectedProtocolId == null) {
           logw(
             TAG,
             "Device disconnected but no protocol ID. Cannot notify disconnect listeners. Ignore.",
@@ -121,14 +121,17 @@ constructor(
         }
 
         protocolId = null
-        val listener = deviceDisconnectedListeners[currentProtocolId]
+        val listener = deviceDisconnectedListeners[disconnectedProtocolId]
         if (listener != null) {
-          logd(TAG, "Valid disconnect listener exists for protocolId $protocolId. Notifying.")
-          listener.invoke { it.onDeviceDisconnected(currentProtocolId) }
+          logd(
+            TAG,
+            "Valid disconnect listener exists for protocolId $disconnectedProtocolId. Notifying.",
+          )
+          listener.invoke { it.onDeviceDisconnected(disconnectedProtocolId) }
         } else {
-          logw(TAG, "No disconnect listener exists for protocolId $protocolId.")
+          logw(TAG, "No disconnect listener exists for protocolId $disconnectedProtocolId.")
         }
-        removeListeners(currentProtocolId)
+        removeListeners(disconnectedProtocolId)
       }
     }
 

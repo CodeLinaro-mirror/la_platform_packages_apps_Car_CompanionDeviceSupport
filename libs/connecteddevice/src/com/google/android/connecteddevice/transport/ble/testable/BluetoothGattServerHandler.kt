@@ -11,7 +11,7 @@ import android.bluetooth.BluetoothGattService
  */
 open class BluetoothGattServerHandler(private val server: BluetoothGattServer) {
   /** Directly connect to the remote [device]. See more details in [BluetoothGattServer.connect]. */
-  open fun connect(device: BluetoothDevice) = server.connect(device, /* autoConnect= */ false)
+  open fun connect(device: BluetoothDevice) : Boolean = server.connect(device, /* autoConnect= */ false)
 
   /** Delegates calls into [BluetoothGattServer.sendResponse] */
   open fun sendResponse(

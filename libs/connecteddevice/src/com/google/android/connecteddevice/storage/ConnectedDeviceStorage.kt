@@ -290,6 +290,12 @@ open class ConnectedDeviceStorage(
       return
     }
     associatedDeviceDatabase.removeAssociatedDevice(entity)
+    associatedDeviceDatabase.getAssociatedDeviceKey(deviceId)?.let {
+      associatedDeviceDatabase.removeAssociatedDeviceKey(it)
+    }
+    associatedDeviceDatabase.getAssociatedDeviceChallengeSecret(deviceId)?.let {
+      associatedDeviceDatabase.removeAssociatedDeviceChallengeSecret(it)
+    }
     callbacks.invoke { it.onAssociatedDeviceRemoved(entity.toAssociatedDevice()) }
   }
 

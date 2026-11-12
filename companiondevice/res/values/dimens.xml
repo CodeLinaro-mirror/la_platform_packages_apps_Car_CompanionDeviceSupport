@@ -79,6 +79,7 @@
     <dimen name="suw_content_margin">@dimen/suw_padding_4</dimen>
     <dimen name="suw_divider_margin">@dimen/suw_padding_7</dimen>
 
+    <dimen name="suw_primary_icon_size">@dimen/car_ui_primary_icon_size</dimen>
     <dimen name="suw_secondary_icon_size">24dp</dimen>
 
     <dimen name="suw_title_text_size">36sp</dimen>

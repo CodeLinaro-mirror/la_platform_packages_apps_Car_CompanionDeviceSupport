@@ -24,7 +24,7 @@ import android.content.Context;
 import android.os.Build;
 import android.os.IInterface;
 import android.os.RemoteException;
-import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 import com.google.android.connecteddevice.api.external.ISafeOnLogRequestedListener;
 import com.google.android.connecteddevice.logging.util.LoggingUtils;
@@ -81,7 +81,7 @@ public class LoggingManager {
   private final Map<Integer, byte[]> loggerLogRecords = new ConcurrentHashMap<>();
   private FileHelper fileHelper = new FileHelper();
 
-  public LoggingManager(@NonNull Context context) {
+  public LoggingManager(Context context) {
     this.context = context;
   }
 
@@ -95,7 +95,7 @@ public class LoggingManager {
   }
 
   @VisibleForTesting
-  void start(@NonNull Logger logger, @NonNull OnLogRequestedListener listener, Executor executor) {
+  void start(Logger logger, OnLogRequestedListener listener, Executor executor) {
     registerLogRequestedListener(logger.getLoggerId(), listener, executor);
   }
 
@@ -145,7 +145,7 @@ public class LoggingManager {
    * @param loggerId The id of the {@link Logger}.
    * @param logRecordsInLogger The car logs in the {@link Logger}.
    */
-  public void prepareLocalLogRecords(int loggerId, @NonNull byte[] logRecordsInLogger) {
+  public void prepareLocalLogRecords(int loggerId, byte[] logRecordsInLogger) {
     if (!isCollectingLogRecords()) {
       logw(TAG, "Aborted preparing local log records, not collecting log records.");
       return;
@@ -196,11 +196,8 @@ public class LoggingManager {
    * @param device The connected device.
    * @param logRecords The log records.
    */
-  public void processRemoteLogRecords(@NonNull ConnectedDevice device, @NonNull byte[] logRecords) {
-    String deviceName = device.getDeviceName();
-    if (deviceName == null) {
-      deviceName = UNKNOWN_DEVICE_NAME;
-    }
+  public void processRemoteLogRecords(ConnectedDevice device, byte[] logRecords) {
+    String deviceName = sanitizeDeviceName(device.getDeviceName());
     writeLogFile(deviceName, logRecords);
   }
 
@@ -213,7 +210,7 @@ public class LoggingManager {
    * @param executor The executor that the callback will be executed on.
    */
   public void registerLogRequestedListener(
-      int loggerId, @NonNull OnLogRequestedListener listener, @NonNull Executor executor) {
+      int loggerId, OnLogRequestedListener listener, Executor executor) {
     logd(TAG, "registerOnLogRequestedListener called for logger: " + loggerId);
     ThreadSafeLoggingCallbacks<OnLogRequestedListener> listeners =
         registeredLogRequestedListeners.get(loggerId);
@@ -225,7 +222,7 @@ public class LoggingManager {
   }
 
   public void registerLogRequestedListener(
-      int loggerId, @NonNull ISafeOnLogRequestedListener listener, @NonNull Executor executor) {
+      int loggerId, ISafeOnLogRequestedListener listener, Executor executor) {
     logd(TAG, "registerOnLogRequestedListener called for logger: " + loggerId);
     AidlThreadSafeLoggingCallbacks<ISafeOnLogRequestedListener> listeners =
         registeredRemoteLogRequestedListeners.get(loggerId);
@@ -243,8 +240,7 @@ public class LoggingManager {
    * @param loggerId The id of the {@link Logger}.
    * @param listener The listener to unregister.
    */
-  public void unregisterLogRequestedListener(
-      int loggerId, @NonNull OnLogRequestedListener listener) {
+  public void unregisterLogRequestedListener(int loggerId, OnLogRequestedListener listener) {
     ThreadSafeLoggingCallbacks<OnLogRequestedListener> listeners =
         registeredLogRequestedListeners.get(loggerId);
     if (listeners == null) {
@@ -263,8 +259,7 @@ public class LoggingManager {
     }
   }
 
-  public void unregisterLogRequestedListener(
-      int loggerId, @NonNull ISafeOnLogRequestedListener listener) {
+  public void unregisterLogRequestedListener(int loggerId, ISafeOnLogRequestedListener listener) {
     AidlThreadSafeLoggingCallbacks<ISafeOnLogRequestedListener> listeners =
         registeredRemoteLogRequestedListeners.get(loggerId);
     if (listeners == null) {
@@ -289,8 +284,7 @@ public class LoggingManager {
    * @param callback The callback to register.
    * @param executor The executor that the callback will be executed on.
    */
-  public void registerLoggingEventCallback(
-      @NonNull LoggingEventCallback callback, @NonNull Executor executor) {
+  public void registerLoggingEventCallback(LoggingEventCallback callback, Executor executor) {
     loggingEventCallbacks.add(callback, executor);
   }
 
@@ -299,7 +293,7 @@ public class LoggingManager {
    *
    * @param callback The callback to unregister.
    */
-  public void unregisterLoggingEventCallback(@NonNull LoggingEventCallback callback) {
+  public void unregisterLoggingEventCallback(LoggingEventCallback callback) {
     loggingEventCallbacks.remove(callback);
   }
 
@@ -309,8 +303,7 @@ public class LoggingManager {
    * @param callback The callback to register.
    * @param executor The executor that the callback will be executed on.
    */
-  public void registerLogFileCallback(
-      @NonNull LogFileCallback callback, @NonNull Executor executor) {
+  public void registerLogFileCallback(LogFileCallback callback, Executor executor) {
     logFileCallbacks.add(callback, executor);
   }
 
@@ -391,17 +384,23 @@ public class LoggingManager {
         });
   }
 
-  @NonNull
   private String getFilesDir() {
     return context.getFilesDir().getPath();
   }
 
-  @NonNull
-  private static String getLogFileNameForDevice(String deviceName) {
-    return deviceName
+  private static String getLogFileNameForDevice(@Nullable String deviceName) {
+    return sanitizeDeviceName(deviceName)
         + FILE_NAME_SEPARATOR
         + LoggingUtils.getCurrentTime(FILE_NAME_TIME_FORMAT)
         + LOG_FILE_EXTENSION;
+  }
+
+  private static String sanitizeDeviceName(@Nullable String deviceName) {
+    if (deviceName == null) {
+      return UNKNOWN_DEVICE_NAME;
+    }
+    String sanitized = deviceName.replaceAll("[^a-zA-Z0-9._-]", "_").replace("..", "_");
+    return sanitized.isEmpty() ? UNKNOWN_DEVICE_NAME : sanitized;
   }
 
   /** Listener for the log request. */
@@ -434,7 +433,7 @@ public class LoggingManager {
      * Invokes the provided notification on one of the callbacks with their supplied {@link
      * Executor}. Returns {@code true} if a callback has been invoked.
      */
-    public boolean invokeOne(@NonNull SafeConsumer<T> notification) {
+    public boolean invokeOne(SafeConsumer<T> notification) {
       for (Map.Entry<T, Executor> entry : callbacks.entrySet()) {
         T callback = entry.getKey();
         Executor executor = entry.getValue();
@@ -452,7 +451,7 @@ public class LoggingManager {
      * Invokes the provided notification on one of the callbacks with their supplied {@link
      * Executor}. Returns {@code true} if a callback has been invoked.
      */
-    public boolean invokeOne(@NonNull SafeConsumer<T> notification) {
+    public boolean invokeOne(SafeConsumer<T> notification) {
       for (Map.Entry<T, Executor> entry : callbacks.entrySet()) {
         T callback = entry.getKey();
         if (callback.asBinder().isBinderAlive()) {

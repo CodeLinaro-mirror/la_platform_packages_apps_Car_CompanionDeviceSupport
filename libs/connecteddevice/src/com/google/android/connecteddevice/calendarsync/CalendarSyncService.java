@@ -30,11 +30,7 @@ public final class CalendarSyncService extends Service {
 
   private static final String TAG = "CalendarSyncService";
 
-  /**
-   * The development implementation that handles sending and receiving calendar changes.
-   *
-   * <p>Only one of calendarSyncManager or calendarSyncFeature will be non-null.
-   */
+  /** Feature that handles sending and receiving calendar changes. */
   @Nullable private CalendarSyncFeature2 calendarSyncFeature;
 
   @Nullable

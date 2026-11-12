@@ -24,25 +24,19 @@ import com.google.android.connecteddevice.model.TransportProtocols
 import com.google.android.connecteddevice.transport.ConnectionProtocol
 import com.google.android.connecteddevice.transport.ble.BlePeripheralProtocol
 import com.google.android.connecteddevice.transport.ble.OnDeviceBlePeripheralManager
-import com.google.android.connecteddevice.transport.proxy.NetworkSocketFactory
-import com.google.android.connecteddevice.transport.proxy.ProxyBlePeripheralManager
 import com.google.android.connecteddevice.transport.spp.SppProtocol
 import com.google.android.connecteddevice.util.MetaDataParser
 import com.google.android.connecteddevice.util.MetaDataProvider
 import com.google.android.connecteddevice.util.SafeLog.logd
-import com.google.android.connecteddevice.util.SafeLog.logi
 import com.google.android.connecteddevice.util.SafeLog.logw
 import java.time.Duration
 import java.util.UUID
-import java.util.concurrent.Executors
 
 /**
  * Service for hosting all protocol processes. This service must run in the foreground user's
  * context to properly receive runtime permissions.
  */
 open class TransportService : Service() {
-
-  private val scheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 
   @VisibleForTesting internal lateinit var metaDataProvider: MetaDataProvider
   @VisibleForTesting internal lateinit var protocolRegister: ProtocolRegistry
@@ -96,7 +90,7 @@ open class TransportService : Service() {
       UUID.fromString(
         metaDataProvider.getMetaString(
           META_ADVERTISE_DATA_CHARACTERISTIC_UUID,
-          DEFAULT_ADVERTISE_DATA_CHARACTERISTIC_UUID
+          DEFAULT_ADVERTISE_DATA_CHARACTERISTIC_UUID,
         )
       )
     val writeUuid =
@@ -105,17 +99,8 @@ open class TransportService : Service() {
       UUID.fromString(metaDataProvider.getMetaString(META_READ_UUID, DEFAULT_READ_UUID))
     val serviceChangedUuid = UUID.fromString(SERVICE_CHANGED_UUID)
     val defaultMtuSize = metaDataProvider.getMetaInt(META_DEFAULT_MTU_BYTES, DEFAULT_MTU_SIZE)
-    val isProxyEnabled =
-      metaDataProvider.getMetaBoolean(META_ENABLE_PROXY, PROXY_ENABLED_BY_DEFAULT)
-    val blePeripheralManager =
-      if (isProxyEnabled) {
-        logi(TAG, "Initializing with ProxyBlePeripheralManager")
-        ProxyBlePeripheralManager(NetworkSocketFactory(this), scheduledExecutorService)
-      } else {
-        OnDeviceBlePeripheralManager(this)
-      }
     return BlePeripheralProtocol(
-      blePeripheralManager,
+      OnDeviceBlePeripheralManager(this),
       reconnectUuid,
       reconnectDataUuid,
       advertiseDataCharacteristicUuid,
@@ -123,7 +108,7 @@ open class TransportService : Service() {
       readUuid,
       serviceChangedUuid,
       MAX_ADVERTISEMENT_DURATION,
-      defaultMtuSize
+      defaultMtuSize,
     )
   }
 
@@ -162,9 +147,6 @@ open class TransportService : Service() {
     private const val META_DEFAULT_MTU_BYTES =
       "com.google.android.connecteddevice.default_mtu_bytes"
 
-    /** `boolean` Enable BLE proxy. */
-    private const val META_ENABLE_PROXY = "com.google.android.connecteddevice.enable_proxy"
-
     /** `int` Maximum number of bytes each SPP packet can contain. */
     private const val META_SPP_PACKET_BYTES = "com.google.android.connecteddevice.spp_packet_bytes"
 
@@ -186,7 +168,5 @@ open class TransportService : Service() {
 
     // TODO: Find a suitable packet size for SPP rather than the arbitrary number.
     private const val DEFAULT_SPP_PACKET_SIZE_BYTES = 700
-
-    private const val PROXY_ENABLED_BY_DEFAULT = false
   }
 }

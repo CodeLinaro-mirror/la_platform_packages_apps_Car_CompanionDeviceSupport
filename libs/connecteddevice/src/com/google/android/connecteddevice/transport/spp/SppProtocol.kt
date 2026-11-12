@@ -30,10 +30,8 @@ import com.google.android.connecteddevice.util.SafeLog.logw
 import java.util.UUID
 
 /**
- * Representation of a Serial Port Profile channel, which communicated with [SppService] via
- * [ConnectedDeviceSppDelegateBinder] to handle connection related actions.
+ * Representation of a Serial Port Profile channel, which manages SPP connections via [SppManager].
  *
- * @property sppBinder [ConnectedDeviceSppDelegateBinder] for communication with [SppService].
  * @property maxWriteSize Maximum size in bytes to write in one packet.
  */
 class SppProtocol

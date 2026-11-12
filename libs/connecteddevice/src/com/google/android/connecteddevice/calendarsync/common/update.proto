@@ -22,6 +22,8 @@ syntax = "proto3";
 
 package aae.calendarsync;
 
+
+
 option java_package = "com.google.android.connecteddevice.calendarsync";
 option java_multiple_files = true;
 

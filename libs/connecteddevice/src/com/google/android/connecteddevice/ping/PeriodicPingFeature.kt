@@ -90,11 +90,12 @@ class PeriodicPingFeature(private val connector: Connector) : Connector.Callback
   }
 
   private fun sendPing() {
-    if (connectedDevice == null) {
+    val device = connectedDevice
+    if (device == null) {
       loge(TAG, "No device connected. Cannot send ping.")
       return
     }
-    connector.sendMessageSecurely(connectedDevice!!, PING_MESSAGE.toByteArray())
+    connector.sendMessageSecurely(device, PING_MESSAGE.toByteArray())
   }
 
   companion object {

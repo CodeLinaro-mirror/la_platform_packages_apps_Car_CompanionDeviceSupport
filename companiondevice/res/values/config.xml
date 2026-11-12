@@ -51,6 +51,4 @@
     <bool name="enable_passenger">false</bool>
 
     <bool name="enable_periodic_ping">true</bool>
-
-    <bool name="enable_proxy">false</bool>
 </resources>

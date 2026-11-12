@@ -668,6 +668,20 @@ class ConnectedDeviceStorageTest {
     }
 
   @Test
+  fun removeAssociatedDevice_removesEncryptionKeyAndChallengeSecret() =
+    runBlocking<Unit> {
+      val device: AssociatedDevice = addRandomAssociatedDevice(ACTIVE_USER_ID)
+      val secret: ByteArray =
+        ByteUtils.randomBytes(ConnectedDeviceStorage.CHALLENGE_SECRET_BYTES)
+      connectedDeviceStorage.saveChallengeSecret(device.id, secret)
+
+      connectedDeviceStorage.removeAssociatedDevice(device.id)
+
+      assertThat(connectedDeviceStorage.getEncryptionKey(device.id)).isNull()
+      assertThat(connectedDeviceStorage.getChallengeSecret(device.id)).isNull()
+    }
+
+  @Test
   fun updateAssociatedDeviceName_invokesCallback() =
     runBlocking<Unit> {
       val callback: AssociatedDeviceCallback = mock<AssociatedDeviceCallback>()

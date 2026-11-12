@@ -20,6 +20,7 @@ import static com.google.android.connecteddevice.util.SafeLog.logd;
 import static com.google.android.connecteddevice.util.SafeLog.loge;
 
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import androidx.fragment.app.Fragment;
@@ -32,7 +33,6 @@ import android.widget.ImageView;
 import android.widget.TextView;
 import androidx.annotation.LayoutRes;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 import androidx.lifecycle.ViewModelProvider;
 import com.google.android.connecteddevice.model.StartAssociationResponse;
 import com.google.android.connecteddevice.model.TransportProtocols;
@@ -115,7 +115,7 @@ public class CompanionQrCodeLandingFragment extends Fragment {
     if (isStartedForSetupProfile) {
       AssociationState state = model.getAssociationState().getValue();
       logd(TAG, "SUW flow - current association state is " + state);
-      if (state != AssociationState.STARTING && state != AssociationState.STARTED) {
+      if (state == null || state == AssociationState.NONE) {
         // Automatically start advertisement in SUW setup profile association flow.
         activity.startAssociation();
       }
@@ -177,8 +177,8 @@ public class CompanionQrCodeLandingFragment extends Fragment {
         QrCodeGenerator.createQrCode(
             /* content= */ uri.toString(),
             /* sizeInPixels= */ getResources().getDimensionPixelSize(R.dimen.qr_code_size),
-            /* foregroundColor= */ ContextCompat.getColor(
-                getActivity(), R.color.settings_color_primary));
+            /* foregroundColor= */ Color.BLACK,
+            /* backgroundColor= */ Color.WHITE);
     if (bitmap == null) {
       loge(TAG, "QR code could not be generated, ignore.");
       return;

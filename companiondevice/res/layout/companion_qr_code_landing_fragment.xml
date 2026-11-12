@@ -68,6 +68,7 @@
         android:id="@+id/qr_code"
         android:layout_width="@dimen/qr_code_size"
         android:layout_height="@dimen/qr_code_size"
+        android:layout_marginTop="?attr/contentMarginVertical"
         android:visibility="gone"
         tools:ignore="ContentDescription" />
     <include layout="@layout/association_qr_code_instructions_horizontal"/>

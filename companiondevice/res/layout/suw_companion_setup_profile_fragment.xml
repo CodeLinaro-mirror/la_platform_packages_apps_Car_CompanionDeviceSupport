@@ -54,10 +54,10 @@
         android:id="@+id/qr_code"
         android:layout_width="@dimen/qr_code_size"
         android:layout_height="@dimen/qr_code_size"
+        android:layout_marginTop="?attr/contentMarginVertical"
         tools:ignore="ContentDescription" />
     <TextView
         android:id="@+id/connect_to_car_instruction"
-        android:text="@string/suw_qr_instruction_text"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginVertical="?attr/contentMarginVertical"

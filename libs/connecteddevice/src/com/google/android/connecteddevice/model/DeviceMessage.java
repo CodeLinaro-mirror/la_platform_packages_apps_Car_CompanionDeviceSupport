@@ -108,12 +108,12 @@ public class DeviceMessage implements Parcelable {
   }
 
   private DeviceMessage(Parcel in) {
-    this(
-        UUID.fromString(in.readString()),
-        in.readBoolean(),
-        OperationType.fromValue(in.readInt()),
-        in.createByteArray(),
-        in.readInt());
+    String recipientString = in.readString();
+    recipient = recipientString != null ? UUID.fromString(recipientString) : null;
+    isMessageEncrypted = in.readBoolean();
+    operationType = OperationType.fromValue(in.readInt());
+    message = in.createByteArray();
+    originalMessageSize = in.readInt();
   }
 
   /** Returns the recipient for this message. {@code null} if no recipient set. */
@@ -182,7 +182,7 @@ public class DeviceMessage implements Parcelable {
 
   @Override
   public void writeToParcel(Parcel parcel, int i) {
-    parcel.writeString(recipient.toString());
+    parcel.writeString(recipient != null ? recipient.toString() : null);
     parcel.writeBoolean(isMessageEncrypted);
     parcel.writeInt(operationType.getValue());
     parcel.writeByteArray(message);

@@ -133,8 +133,9 @@ constructor(
     get() =
       connectedRemoteDevices.values
         .filter { device ->
-          val associatedDevice =
-            associatedDevices.firstOrNull { it.id == device.deviceId.toString() }
+          val associatedDevice = associatedDevices.firstOrNull {
+            it.id == device.deviceId.toString()
+          }
           val associated = associatedDevice != null
           if (!associated) {
             logd(TAG, "Device ${device.deviceId} is not in associated devices. Skipped. ")
@@ -143,8 +144,9 @@ constructor(
           associated
         }
         .map { device ->
-          val associatedDevice =
-            associatedDevices.firstOrNull { it.id == device.deviceId.toString() }
+          val associatedDevice = associatedDevices.firstOrNull {
+            it.id == device.deviceId.toString()
+          }
           val belongsToDriver = driverDevices.any { it.id == device.deviceId.toString() }
           val hasSecureChannel = device.secureChannel != null
 
@@ -593,31 +595,30 @@ constructor(
     object : IDeviceDisconnectedListener.Stub() {
       override fun onDeviceDisconnected(protocolId: String) {
         logd(TAG, "Remote connect protocol disconnected, id: $protocolId")
-        connectedRemoteDevices.compute(deviceId) { deviceId, device ->
-          if (device == null) {
-            loge(TAG, "Unrecognized device disconnected. Ignoring.")
-            logConnectedRemoteDevices()
-            return@compute null
+        val device = connectedRemoteDevices[deviceId]
+        if (device == null) {
+          loge(TAG, "Unrecognized device disconnected. Ignoring.")
+          logConnectedRemoteDevices()
+          return
+        }
+        for (protocolDevice in device.protocolDevices) {
+          if (protocolDevice.protocol == protocol && protocolDevice.protocolId == protocolId) {
+            device.protocolDevices.remove(protocolDevice)
+            break
           }
-          for (protocolDevice in device.protocolDevices) {
-            if (protocolDevice.protocol == protocol && protocolDevice.protocolId == protocolId) {
-              device.protocolDevices.remove(protocolDevice)
-              break
-            }
-          }
-          if (device.protocolDevices.isEmpty()) {
-            onLastProtocolDisconnected(device)
-            if (associationPendingDeviceId.get() == deviceId) {
-              handleAssociationError(Errors.DEVICE_ERROR_UNEXPECTED_DISCONNECTION, device)
-            }
+        }
+        if (device.protocolDevices.isEmpty()) {
+          if (associationPendingDeviceId.get() == deviceId) {
+            handleAssociationError(Errors.DEVICE_ERROR_UNEXPECTED_DISCONNECTION, device)
           } else {
-            logd(
-              TAG,
-              "There are still ${device.protocolDevices.size} connected protocols for $deviceId. " +
-                "A disconnect callback will not be issued.",
-            )
+            onLastProtocolDisconnected(device)
           }
-          device
+        } else {
+          logd(
+            TAG,
+            "There are still ${device.protocolDevices.size} connected protocols for $deviceId. " +
+              "A disconnect callback will not be issued.",
+          )
         }
       }
     }
@@ -658,7 +659,7 @@ constructor(
     }
   }
 
-  private fun handleAssociationError(error: Int, device: ConnectedRemoteDevice) {
+  private fun handleAssociationError(@Errors.DeviceError error: Int, device: ConnectedRemoteDevice) {
     metricLogger.pushCompanionErrorEvent(error, duringAssociation = device.callback != null)
     device.callback?.aliveOrNull()?.onAssociationError(error)
       ?: run {
@@ -669,6 +670,19 @@ constructor(
       }
     stopAssociation()
   }
+
+  @Errors.DeviceError
+  private fun ChannelError.toDeviceError(): Int =
+    when (this) {
+      ChannelError.CHANNEL_ERROR_INVALID_HANDSHAKE -> Errors.DEVICE_ERROR_INVALID_HANDSHAKE
+      ChannelError.CHANNEL_ERROR_INVALID_MSG -> Errors.DEVICE_ERROR_INVALID_MSG
+      ChannelError.CHANNEL_ERROR_INVALID_DEVICE_ID -> Errors.DEVICE_ERROR_INVALID_DEVICE_ID
+      ChannelError.CHANNEL_ERROR_INVALID_VERIFICATION -> Errors.DEVICE_ERROR_INVALID_VERIFICATION
+      ChannelError.CHANNEL_ERROR_INVALID_STATE -> Errors.DEVICE_ERROR_INVALID_CHANNEL_STATE
+      ChannelError.CHANNEL_ERROR_INVALID_ENCRYPTION_KEY ->
+        Errors.DEVICE_ERROR_INVALID_ENCRYPTION_KEY
+      ChannelError.CHANNEL_ERROR_DEVICE_DISCONNECTED -> Errors.DEVICE_ERROR_UNEXPECTED_DISCONNECTION
+    }
 
   @VisibleForTesting
   internal fun generateSecureChannelCallback(device: ConnectedRemoteDevice) =
@@ -700,7 +714,7 @@ constructor(
 
       override fun onEstablishSecureChannelFailure(error: ChannelError) {
         loge(TAG, "onEstablishSecureChannelFailure. $error")
-        handleAssociationError(error.ordinal, device)
+        handleAssociationError(error.toDeviceError(), device)
       }
 
       override fun onMessageReceived(deviceMessage: DeviceMessage) {
@@ -743,7 +757,7 @@ constructor(
     val deviceId = ByteUtils.bytesToUUID(deviceMessage.message.copyOf(DEVICE_ID_BYTES))
     if (deviceId == null) {
       loge(TAG, "Received invalid device id. Aborting.")
-      handleAssociationError(ChannelError.CHANNEL_ERROR_INVALID_DEVICE_ID.ordinal, device)
+      handleAssociationError(Errors.DEVICE_ERROR_INVALID_DEVICE_ID, device)
       return
     }
     if (connectedRemoteDevices.containsKey(deviceId)) {
@@ -764,7 +778,7 @@ constructor(
       } catch (e: InvalidParameterException) {
         loge(TAG, "Error saving challenge secret.", e)
         // Call on old device since it had the original association callback.
-        handleAssociationError(ChannelError.CHANNEL_ERROR_INVALID_ENCRYPTION_KEY.ordinal, device)
+        handleAssociationError(Errors.DEVICE_ERROR_INVALID_ENCRYPTION_KEY, device)
 
         false
       }

@@ -176,10 +176,10 @@ public class Utils {
       logw(TAG, "BluetoothMapClient intent is missing required field: device");
       return false;
     } else if (intent.getStringExtra(BMC_EXTRA_MESSAGE_HANDLE) == null) {
-      logw(TAG, "BluetoothMapClient intent is missing required field: senderName");
+      logw(TAG, "BluetoothMapClient intent is missing required field: handle");
       return false;
     } else if (intent.getStringExtra(BMC_EXTRA_SENDER_CONTACT_NAME) == null) {
-      logw(TAG, "BluetoothMapClient intent is missing required field: handle");
+      logw(TAG, "BluetoothMapClient intent is missing required field: senderName");
       return false;
     } else if (intent.getStringExtra(android.content.Intent.EXTRA_TEXT) == null) {
       logw(TAG, "BluetoothMapClient intent is missing required field: messageText");

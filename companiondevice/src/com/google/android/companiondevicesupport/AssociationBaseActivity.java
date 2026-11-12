@@ -42,6 +42,7 @@ import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.core.content.ContextCompat;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.lifecycle.ViewModelStoreOwner;
@@ -230,17 +231,20 @@ public abstract class AssociationBaseActivity extends FragmentActivity {
     return true;
   }
 
-  private void observeViewModel() {
+  @VisibleForTesting
+  ViewModelProvider.Factory createViewModelFactory() {
     List<String> transportProtocols =
         Arrays.asList(getResources().getStringArray(R.array.transport_protocols));
+    return new AssociatedDeviceViewModelFactory(
+        getApplication(),
+        transportProtocols.contains(TransportProtocols.PROTOCOL_SPP),
+        getResources().getString(R.string.ble_device_name_prefix),
+        getResources().getBoolean(R.bool.enable_passenger));
+  }
+
+  private void observeViewModel() {
     model =
-        new ViewModelProvider(
-                (ViewModelStoreOwner) this,
-                new AssociatedDeviceViewModelFactory(
-                    getApplication(),
-                    transportProtocols.contains(TransportProtocols.PROTOCOL_SPP),
-                    getResources().getString(R.string.ble_device_name_prefix),
-                    getResources().getBoolean(R.bool.enable_passenger)))
+        new ViewModelProvider((ViewModelStoreOwner) this, createViewModelFactory())
             .get(AssociatedDeviceViewModel.class);
 
     model
@@ -273,12 +277,17 @@ public abstract class AssociationBaseActivity extends FragmentActivity {
                   runOnUiThread(() -> setIsProgressBarVisible(false));
                   break;
                 case STARTING:
+                  runOnUiThread(() -> setIsProgressBarVisible(true));
+                  break;
                 case STARTED:
+                  if (model.getPairingCode().getValue() != null) {
+                    break;
+                  }
                   runOnUiThread(
                       () -> {
                         logd(TAG, "Association state is started; Show companion landing fragment.");
                         showCompanionLandingFragment();
-                        setIsProgressBarVisible(true);
+                        setIsProgressBarVisible(false);
                       });
                   break;
               }
@@ -441,13 +450,29 @@ public abstract class AssociationBaseActivity extends FragmentActivity {
 
   private void handleEmptyDeviceList() {
     logd(TAG, "No associated device, showing landing screen.");
+    if (isStartedForSetupProfile) {
+      logd(TAG, "SUW setup profile flow: showing loading screen and starting association.");
+      showLoadingScreen();
+      startAssociation();
+      return;
+    }
     setIsProgressBarVisible(false);
     showCompanionLandingFragment();
   }
 
   private void showCompanionLandingFragment() {
-    maybeClearDetailsFragmentFromBackstack();
+    getSupportFragmentManager().executePendingTransactions();
+    if (getSupportFragmentManager().findFragmentByTag(COMPANION_LANDING_FRAGMENT_TAG) != null) {
+      logd(TAG, "CompanionLandingFragment is already shown.");
+      return;
+    }
+    if (getSupportFragmentManager().findFragmentByTag(PAIRING_CODE_FRAGMENT_TAG) != null
+        || (model != null && model.getPairingCode().getValue() != null)) {
+      logd(TAG, "Pairing code is currently shown, skip showing landing fragment.");
+      return;
+    }
 
+    maybeClearDetailsFragmentFromBackstack();
     dismissButtons();
 
     logd(TAG, "Showing LandingFragment with QR code.");

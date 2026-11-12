@@ -259,6 +259,41 @@ class MultiProtocolSecureChannelTest {
   }
 
   @Test
+  fun decompressMessage_returnsFalseWhenOriginalSizeExceedsMax() {
+    completeHandshakeAndSaveTheKey()
+    val deviceMessage =
+      DeviceMessage.createOutgoingMessage(
+        UUID.randomUUID(),
+        /* isMessageEncrypted= */ false,
+        OperationType.CLIENT_MESSAGE,
+        ByteUtils.randomBytes(10),
+      )
+    secureChannel.callback = mockCallback
+    deviceMessage.originalMessageSize =
+      MultiProtocolSecureChannel.MAX_DECOMPRESSED_MESSAGE_SIZE + 1
+
+    assertThat(secureChannel.decompressMessage(deviceMessage)).isFalse()
+    verify(mockCallback).onMessageReceivedError(MessageError.MESSAGE_ERROR_DECOMPRESSION_FAILURE)
+  }
+
+  @Test
+  fun decompressMessage_returnsFalseWhenOriginalSizeIsNegative() {
+    completeHandshakeAndSaveTheKey()
+    val deviceMessage =
+      DeviceMessage.createOutgoingMessage(
+        UUID.randomUUID(),
+        /* isMessageEncrypted= */ false,
+        OperationType.CLIENT_MESSAGE,
+        ByteUtils.randomBytes(10),
+      )
+    secureChannel.callback = mockCallback
+    deviceMessage.originalMessageSize = -1
+
+    assertThat(secureChannel.decompressMessage(deviceMessage)).isFalse()
+    verify(mockCallback).onMessageReceivedError(MessageError.MESSAGE_ERROR_DECOMPRESSION_FAILURE)
+  }
+
+  @Test
   fun compressMessage_returnsCompressedMessageWithOriginalSize() {
     completeHandshakeAndSaveTheKey()
 

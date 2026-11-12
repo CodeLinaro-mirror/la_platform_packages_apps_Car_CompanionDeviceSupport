@@ -173,6 +173,23 @@ public class LoggingManagerTest {
   }
 
   @Test
+  public void processRemoteLogRecords_sanitizesPathTraversalInDeviceName() throws IOException {
+    loggingManager.registerLogFileCallback(mockLogFileCallback, callbackExecutor);
+
+    ConnectedDevice remoteDevice =
+        new ConnectedDevice(
+            UUID.randomUUID().toString(),
+            "../../etc/passwd",
+            /* belongsToDriver= */ true,
+            /* hasSecureChannel= */ true);
+    byte[] remoteLogRecords = createRandomLogRecords(10);
+    loggingManager.processRemoteLogRecords(remoteDevice, remoteLogRecords);
+
+    verify(mockFileHelper).writeToFile(eq(remoteLogRecords), anyString(), eq("____etc_passwd"));
+    verify(mockLogFileCallback).onLogFileGenerated(eq("____etc_passwd"));
+  }
+
+  @Test
   public void registerLogRequestedListener_listenerRegistered() throws RemoteException {
     loggingManager.registerLogRequestedListener(
         TEST_LOGGER_ID1, mockRemoteListener0, callbackExecutor);

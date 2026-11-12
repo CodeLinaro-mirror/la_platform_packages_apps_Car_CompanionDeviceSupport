@@ -18,6 +18,8 @@ syntax = "proto3";
 
 package com.google.android.connecteddevice.notificationmsg.proto;
 
+
+
 option java_package = "com.google.android.connecteddevice.notificationmsg.proto";
 option java_outer_classname = "NotificationMsg";
 

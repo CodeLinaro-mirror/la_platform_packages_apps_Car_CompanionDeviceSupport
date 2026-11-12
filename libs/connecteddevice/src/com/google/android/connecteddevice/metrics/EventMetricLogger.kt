@@ -17,6 +17,11 @@ class EventMetricLogger(private val context: Context) {
 
   /** Pushes the association discovery started event to statsd. */
   fun pushAssociationStartedEvent() {
+    val now = Instant.now()
+    discoveryStartedTime = now
+    if (connectedTime == Instant.EPOCH) {
+      connectedTime = now
+    }
     pushEventsWithoutException(
       CompanionStatsLog.COMPANION_STATUS_CHANGED__COMPANION_STATUS__ASSOCIATION_STARTED,
       defaultDuration
@@ -32,25 +37,46 @@ class EventMetricLogger(private val context: Context) {
     )
   }
 
+  /** Records the handshake start timestamp if a connection timestamp has not yet been recorded. */
+  fun pushHandShakeStartedEvent() {
+    if (connectedTime == Instant.EPOCH) {
+      connectedTime = Instant.now()
+    }
+  }
+
   /** Pushes device get reconnected event to statsd. */
   fun pushConnectedEvent() {
     connectedTime = Instant.now()
+    val duration =
+      if (discoveryStartedTime == Instant.EPOCH) {
+        defaultDuration
+      } else {
+        Duration.between(discoveryStartedTime, connectedTime)
+      }
     pushEventsWithoutException(
       CompanionStatsLog.COMPANION_STATUS_CHANGED__COMPANION_STATUS__CONNECTED,
-      Duration.between(discoveryStartedTime, connectedTime)
+      duration
     )
   }
 
   /** Pushes the secure channel established event to statsd. */
   fun pushSecureChannelEstablishedEvent() {
+    val duration =
+      if (connectedTime == Instant.EPOCH) {
+        defaultDuration
+      } else {
+        Duration.between(connectedTime, Instant.now())
+      }
+    connectedTime = Instant.EPOCH
     pushEventsWithoutException(
       CompanionStatsLog.COMPANION_STATUS_CHANGED__COMPANION_STATUS__SECURE_CHANNEL_ESTABLISHED,
-      Duration.between(connectedTime, Instant.now())
+      duration
     )
   }
 
   /** Pushes device disconnected event to statsd. */
   fun pushDisconnectedEvent() {
+    connectedTime = Instant.EPOCH
     pushEventsWithoutException(
       CompanionStatsLog.COMPANION_STATUS_CHANGED__COMPANION_STATUS__DISCONNECTED,
       defaultDuration

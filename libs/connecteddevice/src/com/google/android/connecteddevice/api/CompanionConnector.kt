@@ -128,16 +128,15 @@ constructor(
     object : IConnectionCallback.Stub() {
       override fun onDeviceConnected(device: ConnectedDevice) {
         logd("Device ${device.deviceId} has connected. Notifying callback.")
+        val currentFeatureId = featureId
+        if (currentFeatureId != null) {
+          logd("Registering device callback for $currentFeatureId on device ${device.deviceId}.")
+          aliveFeatureCoordinator?.registerDeviceCallback(device, currentFeatureId, deviceCallback)
+        }
         callback?.onDeviceConnected(device)
         if (device.hasSecureChannel()) {
           callback?.onSecureChannelEstablished(device)
         }
-        val featureId = featureId ?: return
-        logd("Registering device callback for $featureId on device ${device.deviceId}.")
-
-        // Only call method once. If featureCoordinator is not null, connectedDeviceManager is a
-        // wrapper and will result in a double call on featureCoordinator.
-        aliveFeatureCoordinator?.registerDeviceCallback(device, featureId, deviceCallback)
       }
 
       override fun onDeviceDisconnected(device: ConnectedDevice) {
@@ -145,9 +144,6 @@ constructor(
         callback?.onDeviceDisconnected(device)
         val featureId = featureId ?: return
         logd("Unregistering device callback for $featureId on device ${device.deviceId}.")
-
-        // Only call method once. If featureCoordinator is not null, connectedDeviceManager is a
-        // wrapper and will result in a double call on featureCoordinator.
         aliveFeatureCoordinator?.unregisterDeviceCallback(device, featureId, deviceCallback)
       }
     }
@@ -243,9 +239,20 @@ constructor(
       }
     }
 
-  @VisibleForTesting
   @GuardedBy("lock")
-  internal var registeredListeners = mutableListOf<IFeatureCoordinatorListener>()
+  private var registeredListeners = mutableListOf<IFeatureCoordinatorListener>()
+
+  @VisibleForTesting
+  internal fun getRegisteredListenersForTesting(): List<IFeatureCoordinatorListener> =
+    lock.withLock { registeredListeners.toList() }
+
+  @VisibleForTesting
+  internal fun setRegisteredListenersForTesting(listeners: List<IFeatureCoordinatorListener>) {
+    lock.withLock {
+      registeredListeners.clear()
+      registeredListeners.addAll(listeners)
+    }
+  }
 
   // Binder returned for system users. Allow binding services to access ConnectedDeviceService's
   // feature coordinator.
@@ -368,12 +375,7 @@ constructor(
         loge("Error while cleaning up FeatureCoordinator.", e)
       }
     }
-    // Only set to null if already non-null. Otherwise, this will also inadvertently null out the
-    // live connectedDeviceManager as well leaving us in a state where callbacks cannot be properly
-    // unregistered.
-    if (featureCoordinator != null) {
-      featureCoordinator = null
-    }
+    featureCoordinator = null
     isPlatformInitialized.set(false)
   }
 
@@ -600,14 +602,14 @@ constructor(
         DeviceMessage.OperationType.QUERY,
         builder.build().toByteArray(),
       )
+    queryCallbacks[id] = callback
     try {
       sendMessageInternal(device, deviceMessage)
     } catch (e: RemoteException) {
       loge("Error while sending secure query.", e)
+      queryCallbacks.remove(id)
       callback.onQueryFailedToSend(isTransient = false)
-      return
     }
-    queryCallbacks[id] = callback
   }
 
   override fun respondToQuerySecurely(
@@ -828,15 +830,15 @@ constructor(
       featureCoordinator.registerOnLogRequestedListener(loggerId, logRequestedListener)
       val featureId = featureId
       for (device in connectedDevices) {
+        if (featureId != null) {
+          featureCoordinator.registerDeviceCallback(device, featureId, deviceCallback)
+        } else {
+          logd("There is currently no feature id set. Skipping device registration.")
+        }
         callback?.onDeviceConnected(device)
         if (device.hasSecureChannel()) {
           callback?.onSecureChannelEstablished(device)
         }
-        if (featureId == null) {
-          logd("There is currently no feature id set. Skipping device registration.")
-          continue
-        }
-        featureCoordinator.registerDeviceCallback(device, featureId, deviceCallback)
       }
     } catch (e: RemoteException) {
       loge("Error while initializing FeatureCoordinator.", e)

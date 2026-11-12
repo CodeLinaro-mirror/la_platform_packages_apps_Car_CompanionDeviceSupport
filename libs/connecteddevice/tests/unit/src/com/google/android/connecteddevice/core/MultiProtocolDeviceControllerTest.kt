@@ -515,6 +515,11 @@ class MultiProtocolDeviceControllerTest {
       verify(testConnectionProtocol).startAssociationDiscovery(any(), eq(testIdentifier), capture())
       firstValue.onDeviceConnected(testProtocolId.toString())
     }
+    val pendingDevice =
+      deviceController.getConnectedDevice(
+        deviceController.associationPendingDeviceId.get() ?: fail("Null device id.")
+      ) ?: fail("Can not find device.")
+    pendingDevice.secureChannel = secureChannel
 
     val listeners =
       testConnectionProtocol.deviceDisconnectedListenerList[testProtocolId.toString()]
@@ -523,6 +528,8 @@ class MultiProtocolDeviceControllerTest {
 
     verify(mockAssociationCallback).onAssociationError(Errors.DEVICE_ERROR_UNEXPECTED_DISCONNECTION)
     verify(testConnectionProtocol).stopAssociationDiscovery()
+    verify(secureChannel).cancel()
+    verify(mockCallback, never()).onDeviceDisconnected(any())
   }
 
   @Test
@@ -1033,13 +1040,15 @@ class MultiProtocolDeviceControllerTest {
     val connectedDevices = deviceController.connectedDevices
 
     assertThat(connectedDevices).hasSize(2)
-    val activeUserConnectedDevice =
-      connectedDevices.firstOrNull { it.deviceId == activeUserDeviceId.toString() }
+    val activeUserConnectedDevice = connectedDevices.firstOrNull {
+      it.deviceId == activeUserDeviceId.toString()
+    }
     assertThat(activeUserConnectedDevice).isNotNull()
     assertThat(activeUserConnectedDevice?.deviceName).isEqualTo(activeUserDevice.name)
     assertThat(activeUserConnectedDevice?.isAssociatedWithDriver).isTrue()
-    val otherUserConnectedDevice =
-      connectedDevices.firstOrNull { it.deviceId == otherUserDeviceId.toString() }
+    val otherUserConnectedDevice = connectedDevices.firstOrNull {
+      it.deviceId == otherUserDeviceId.toString()
+    }
     assertThat(otherUserConnectedDevice).isNotNull()
     assertThat(otherUserConnectedDevice?.deviceName).isEqualTo(otherUserDevice.name)
     assertThat(otherUserConnectedDevice?.isAssociatedWithDriver).isFalse()
@@ -1330,7 +1339,24 @@ class MultiProtocolDeviceControllerTest {
     val callback = deviceController.generateSecureChannelCallback(device)
     callback.onEstablishSecureChannelFailure(error)
 
-    verify(mockAssociationCallback).onAssociationError(error.ordinal)
+    verify(mockAssociationCallback).onAssociationError(Errors.DEVICE_ERROR_INVALID_ENCRYPTION_KEY)
+    verify(testConnectionProtocol).disconnectDevice(any())
+  }
+
+  @Test
+  fun generateSecureChannelCallback_deviceDisconnectedDuringAssociation_issueUnexpectedDisconnectionError() {
+    startAssociation()
+    val device =
+      deviceController.getConnectedDevice(
+        deviceController.associationPendingDeviceId.get() ?: fail("Null device id.")
+      ) ?: fail("Can not find device.")
+    device.secureChannel = secureChannel
+    val callback = deviceController.generateSecureChannelCallback(device)
+    callback.onEstablishSecureChannelFailure(
+      MultiProtocolSecureChannel.ChannelError.CHANNEL_ERROR_DEVICE_DISCONNECTED
+    )
+
+    verify(mockAssociationCallback).onAssociationError(Errors.DEVICE_ERROR_UNEXPECTED_DISCONNECTION)
     verify(testConnectionProtocol).disconnectDevice(any())
   }
 
